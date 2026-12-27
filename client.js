@@ -1,0 +1,2097 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-video-mode',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useEffect, useRef, useState } = React
+
+    const VIDEO_REFERENCE_SOURCE = 'video-link'
+    const VIDEO_MODE_PACKAGE = 'dsh-video-mode'
+    const VIDEO_MODE_REMOTE_NAMESPACE = 'videoMode'
+    const VIDEO_MODE_SETTINGS_ID = 'video-mode'
+    const VIDEO_MODE_LOCALE_NS = 'dsh-video-mode'
+    const VIDEO_MODE_REMOTE_METHODS = [
+      ['snapshot', []],
+      ['updateSettings', [['patch', 'object']]],
+      ['migrateLibrary', [['targetDir', 'string']]],
+      ['bilibiliQrStart', []],
+      ['bilibiliQrPoll', [['qrcodeKey', 'string']]],
+      ['bilibiliTest', []],
+      ['bilibiliLogout', []],
+      ['douyinQrStart', []],
+      ['douyinQrPoll', []],
+      ['douyinQrCancel', []],
+      ['douyinCookieSave', [['cookie', 'string']]],
+      ['douyinTest', []],
+      ['douyinLogout', []],
+      ['diagnoseLink', [['url', 'string']]],
+      ['clearCache', [['scope', 'string']]],
+      ['exportNotes', []],
+      ['desktopTest', []],
+      ['setAsrProvider', [['providerId', 'string']]],
+    ]
+    const URL_CANDIDATE = /https?:\/\/[^\s<>"'`，。！？、；：）】》」』】]+/giu
+    const URL_TRAILING = /[.,;:!?)\]}"']+$/u
+    const DIRECT_VIDEO = /\.(?:mp4|m4v|webm|mov|mkv|avi|flv|m3u8)$/iu
+    const DOUYIN_SHARE_TEXT = /(?:复制此链接|直接观看视频|dou音搜索|抖音搜索|打开\s*【?(?:dou音|抖音)】?)/iu
+
+    function remoteCodec(typeSymbol) {
+      return {
+        mode: 'strict',
+        typeSymbol: `${VIDEO_MODE_PACKAGE}/types#${typeSymbol}`,
+        create: () => ({ parse: (value) => value }),
+      }
+    }
+
+    function buildRemoteDescriptors() {
+      const stringCodec = remoteCodec('String')
+      const objectCodec = remoteCodec('JsonObject')
+      const resultCodec = remoteCodec('JsonValue')
+      return VIDEO_MODE_REMOTE_METHODS.map(([method, parameters]) => ({
+        id: `${VIDEO_MODE_PACKAGE}#${VIDEO_MODE_REMOTE_NAMESPACE}/${method}`,
+        service: 'videoMode',
+        namespace: VIDEO_MODE_REMOTE_NAMESPACE,
+        method,
+        invocation: { kind: 'direct' },
+        parameters: parameters.map(([name, type]) => ({
+          name,
+          wire: name,
+          source: 'json',
+          codec: type === 'object' ? objectCodec : stringCodec,
+        })),
+        result: resultCodec,
+      }))
+    }
+
+    function shortenMiddle(value, max) {
+      if (value.length <= max) return value
+      const head = Math.ceil((max - 1) * 0.6)
+      const tail = max - 1 - head
+      return `${value.slice(0, head)}…${value.slice(-tail)}`
+    }
+
+    function describeVideoUrl(raw) {
+      let url
+      try {
+        url = new URL(raw)
+      } catch {
+        return undefined
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
+
+      const host = url.hostname.toLowerCase().replace(/^(?:www|m)\./u, '')
+      const path = url.pathname
+
+      if (host === 'bilibili.com' || host.endsWith('.bilibili.com')) {
+        let match = path.match(/^\/video\/(BV[0-9A-Za-z]{10})(?:\/|$)/u)
+        if (match !== null) {
+          return { platform: 'bilibili', id: match[1], label: `B站 · ${match[1]}` }
+        }
+        match = path.match(/^\/video\/av(\d{1,12})(?:\/|$)/iu)
+        if (match !== null) {
+          return { platform: 'bilibili', id: `av${match[1]}`, label: `B站 · av${match[1]}` }
+        }
+        return undefined
+      }
+
+      if (host === 'b23.tv') {
+        const code = path.split('/').filter(Boolean)[0]
+        if (code === undefined) return undefined
+        return {
+          platform: 'bilibili',
+          id: code,
+          kind: 'short',
+          label: `B站短链 · ${shortenMiddle(code, 18)}`,
+        }
+      }
+
+      if (host === 'douyin.com' || host.endsWith('.douyin.com') || host === 'iesdouyin.com' || host.endsWith('.iesdouyin.com')) {
+        let match = path.match(/^\/(?:share\/)?video\/(\d{15,20})(?:\/|$)/u)
+        if (match !== null) {
+          return { platform: 'douyin', id: match[1], label: `抖音 · ${shortenMiddle(match[1], 13)}` }
+        }
+        // /note/ links are Douyin image/text posts, not videos. Leave them as text.
+        if (/^\/(?:share\/)?note\//iu.test(path)) return undefined
+        if (host === 'v.douyin.com') {
+          const code = path.split('/').filter(Boolean)[0]
+          if (code === undefined) return undefined
+          return {
+            platform: 'douyin',
+            id: code,
+            kind: 'short',
+            label: `抖音短链 · ${shortenMiddle(code, 16)}`,
+          }
+        }
+        const modalId = url.searchParams.get('modal_id')
+        if (modalId !== null && /^\d{15,20}$/u.test(modalId)) {
+          return { platform: 'douyin', id: modalId, label: `抖音 · ${shortenMiddle(modalId, 13)}` }
+        }
+        return undefined
+      }
+
+      if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtube-nocookie.com') {
+        let id
+        if (host === 'youtu.be') {
+          id = path.split('/').filter(Boolean)[0]
+        } else if (path === '/watch') {
+          id = url.searchParams.get('v') ?? undefined
+        } else {
+          id = path.match(/^\/(?:shorts|live|embed)\/([0-9A-Za-z_-]{6,})(?:\/|$)/u)?.[1]
+        }
+        if (id === undefined || !/^[0-9A-Za-z_-]{6,}$/u.test(id)) return undefined
+        return { platform: 'youtube', id, label: `YouTube · ${id}` }
+      }
+
+      if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+        const id = path.match(/^\/(?:video\/)?(\d+)(?:\/|$)/u)?.[1]
+          ?? path.match(/\/channels\/[^/]+\/(\d+)(?:\/|$)/u)?.[1]
+        if (id === undefined) return undefined
+        return { platform: 'vimeo', id, label: `Vimeo · ${id}` }
+      }
+
+      if (DIRECT_VIDEO.test(path)) {
+        const filename = path.split('/').filter(Boolean).at(-1) ?? '视频'
+        let decoded = filename
+        try {
+          decoded = decodeURIComponent(filename)
+        } catch {
+          // Keep the raw filename when the URL is not valid percent-encoding.
+        }
+        return {
+          platform: 'direct',
+          id: decoded,
+          kind: 'file',
+          label: `视频文件 · ${shortenMiddle(decoded, 22)}`,
+        }
+      }
+
+      return undefined
+    }
+
+    function findVideoLink(text) {
+      for (const match of text.matchAll(URL_CANDIDATE)) {
+        let raw = match[0]
+        while (URL_TRAILING.test(raw)) raw = raw.replace(URL_TRAILING, '')
+        if (raw === '') continue
+        const info = describeVideoUrl(raw)
+        if (info === undefined) continue
+        return { ...info, raw, start: match.index, end: match.index + raw.length }
+      }
+      return undefined
+    }
+
+    /**
+     * Pull the copy of a Douyin share message out of the pasted text. Only
+     * the link is turned into a video chip; the caption is kept verbatim and
+     * shown as a native composer quote.
+     */
+    function douyinShareCaption(text, link) {
+      if (link.platform !== 'douyin' || !DOUYIN_SHARE_TEXT.test(text)) return undefined
+      const before = text.slice(0, link.start).trim()
+      const after = text.slice(link.end).trim()
+      const caption = [before, after].filter(Boolean).join(' ').replace(/\s+/gu, ' ').trim()
+      if (caption === '') return undefined
+      return {
+        text: caption,
+        summary: {
+          label: '抖音文案',
+          title: link.label,
+          detail: `分享文案 · ${caption.length} 字`,
+          body: caption,
+        },
+      }
+    }
+
+    function VideoReferenceIcon({ size = 14, className }) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: size,
+        height: size,
+        className,
+        'aria-hidden': true,
+        focusable: 'false',
+        style: { display: 'block', flex: 'none' },
+      },
+      h('rect', {
+        x: 1.5, y: 2.5, width: 13, height: 11, rx: 2,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+      }),
+      h('path', { d: 'M6.4 5.3v5.4l4.3-2.7-4.3-2.7Z', fill: 'currentColor' }))
+    }
+
+    const source = {
+      // A sentinel trigger keeps this codec-only source out of the `@` launcher.
+      trigger: '§',
+      name: VIDEO_REFERENCE_SOURCE,
+      showGroupTitle: false,
+      async candidates() {
+        return []
+      },
+      openReference(_session, reference) {
+        const url = reference?.ref
+        if (typeof url !== 'string' || !/^https?:\/\//iu.test(url)) return false
+        window.open(url, '_blank', 'noopener,noreferrer')
+        return true
+      },
+      codec: {
+        clipboardText: ref => ref,
+        serialize: ref => Promise.resolve(ref),
+      },
+    }
+
+    function composerPaste(event) {
+      if (event.defaultPrevented || event.isComposing) return undefined
+      const target = event.target
+      const element = target instanceof Element ? target : target?.parentElement
+      const input = element?.closest?.('[data-composer-input]')
+      const card = input?.closest?.('[data-composer-session]')
+      const sessionId = card?.getAttribute('data-composer-session')
+      if (input === undefined || input === null || !sessionId) return undefined
+
+      const clipboard = event.clipboardData
+      if (clipboard === undefined || clipboard === null) return undefined
+      if ((clipboard.files?.length ?? 0) > 0) return undefined
+      if (clipboard.items !== undefined && clipboard.items !== null) {
+        for (const item of clipboard.items) {
+          if (item.kind === 'file') return undefined
+        }
+      }
+      const text = clipboard.getData('text/plain')
+      if (text === '') return undefined
+      return { sessionId, text }
+    }
+
+    function insertVideoLink(ctx, event) {
+      const paste = composerPaste(event)
+      if (paste === undefined) return
+      const link = findVideoLink(paste.text)
+      if (link === undefined) return
+
+      const binding = ctx.sessions.binding(paste.sessionId)
+      if (binding === undefined) return
+      const preset = binding.session.projections.faceOf('agentPreset').getSnapshot()
+      if (preset !== 'video') return
+
+      let shell
+      try {
+        shell = ctx.conversation.input.shell(paste.sessionId)
+      } catch {
+        return
+      }
+      if (shell.snapshot.phase !== 'plain' || !shell.canInsertReferences()) return
+
+      const before = shell.projection
+      const selection = before.selection
+      const at = selection === null ? before.detectText.length : selection.start
+      const share = douyinShareCaption(paste.text, link)
+      const hasSelection = selection !== null && selection.start !== selection.end
+      const reference = {
+        source: VIDEO_REFERENCE_SOURCE,
+        ref: link.raw,
+        label: link.label,
+        appearance: 'file',
+        clipboardText: link.raw,
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      let pasted = false
+      let quoted = false
+      try {
+        if (share !== undefined && !hasSelection && typeof shell.insertQuote === 'function') {
+          if (shell.insertQuote(share.text, share.summary)) {
+            quoted = true
+            const afterQuote = shell.projection.detectText
+            const start = at + (afterQuote.length - before.detectText.length)
+            shell.paste(link.raw)
+            const end = start + link.raw.length
+            if (shell.projection.detectText.slice(start, end) !== link.raw) {
+              console.warn('[video-mode] quoted share link shifted; left it as plain text')
+              return
+            }
+            if (!shell.insertReference(reference, { start, end, draftRev: shell.rev })) {
+              console.warn('[video-mode] could not insert the video reference after quoting the share text')
+            }
+            return
+          }
+        }
+        shell.paste(paste.text)
+        pasted = true
+        const start = at + link.start
+        const end = at + link.end
+        if (shell.projection.detectText.slice(start, end) !== link.raw) {
+          console.warn('[video-mode] pasted URL shifted; left it as plain text')
+          return
+        }
+        if (!shell.insertReference(reference, { start, end, draftRev: shell.rev })) {
+          console.warn('[video-mode] could not insert the video reference')
+        }
+      } catch (error) {
+        console.error('[video-mode] video link paste conversion failed', error)
+        if (!pasted && !quoted) {
+          try {
+            shell.paste(paste.text)
+          } catch {
+            // The original paste is already prevented at this point.
+          }
+        }
+      } finally {
+        shell.focus()
+      }
+    }
+
+    function formatBytes(bytes) {
+      const value = Number(bytes)
+      if (!Number.isFinite(value) || value <= 0) return '0 B'
+      const units = ['B', 'KB', 'MB', 'GB']
+      let size = value
+      let unit = 0
+      while (size >= 1024 && unit < units.length - 1) {
+        size /= 1024
+        unit += 1
+      }
+      return `${unit === 0 ? Math.round(size) : size.toFixed(size >= 10 ? 1 : 2)} ${units[unit]}`
+    }
+
+    function formatClock(seconds) {
+      const total = Math.max(0, Math.round(Number(seconds) || 0))
+      const hours = Math.floor(total / 3600)
+      const minutes = Math.floor((total % 3600) / 60)
+      const secs = total % 60
+      return hours > 0
+        ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        : `${minutes}:${String(secs).padStart(2, '0')}`
+    }
+
+    function formatDateTime(value) {
+      if (typeof value !== 'string' || value === '') return ''
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return value
+      return date.toLocaleString()
+    }
+
+    function videoSettingsStyles() {
+      return `
+        .dsh-vm-page{display:flex;flex-direction:column;gap:22px;max-width:780px;padding:0 0 28px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family);}
+        .dsh-vm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;}
+        .dsh-vm-head h2{margin:0 0 6px;font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.01em;}
+        .dsh-vm-subtitle{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.65;}
+        .dsh-vm-section{display:flex;flex-direction:column;gap:10px;}
+        .dsh-vm-section-head h3{margin:0 0 4px;font-size:14px;line-height:20px;font-weight:600;}
+        .dsh-vm-section-head p{margin:0;font-size:12px;line-height:1.65;color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-card{background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);}
+        .dsh-vm-card-pad{padding:4px 16px;}
+        .dsh-vm-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 0;border-top:1px solid var(--dsw-alias-border-l3);}
+        .dsh-vm-row:first-child{border-top:0;}
+        .dsh-vm-block{display:flex;flex-direction:column;gap:10px;padding:12px 0;border-top:1px solid var(--dsw-alias-border-l3);}
+        .dsh-vm-block-first{border-top:0;padding-top:0;}
+        .dsh-vm-row-main{flex:1;min-width:0;}
+        .dsh-vm-label{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);font-weight:500;}
+        .dsh-vm-desc{margin-top:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);word-break:break-word;}
+        .dsh-vm-row-control{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex:none;}
+        .dsh-vm-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s,opacity .15s;}
+        .dsh-vm-btn:disabled{cursor:default;opacity:.5;}
+        .dsh-vm-btn-small{height:26px;padding:0 10px;}
+        .dsh-vm-btn-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
+        .dsh-vm-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);}
+        .dsh-vm-btn-secondary{border-color:var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);}
+        .dsh-vm-btn-secondary:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);}
+        .dsh-vm-btn-ghost{border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary);}
+        .dsh-vm-btn-ghost:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}
+        .dsh-vm-btn-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 32%,transparent);background:transparent;color:var(--dsw-alias-state-error-primary);}
+        .dsh-vm-btn-danger:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);}
+        .dsh-vm-btn:focus-visible,.dsh-vm-select:focus-visible,.dsh-vm-input:focus-visible,.dsh-vm-switch:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px;}
+        .dsh-vm-select{height:30px;max-width:220px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;cursor:pointer;}
+        .dsh-vm-select:disabled{cursor:default;opacity:.55;}
+        .dsh-vm-input{box-sizing:border-box;width:100%;min-height:34px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;outline:none;resize:vertical;}
+        .dsh-vm-input::placeholder{color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:999px;background:var(--dsw-alias-border-l3);cursor:pointer;transition:background .15s;}
+        .dsh-vm-switch[aria-checked="true"]{background:var(--dsw-alias-button-primary-fill);}
+        .dsh-vm-switch:disabled{cursor:default;opacity:.5;}
+        .dsh-vm-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-label-primary-foreground);box-shadow:0 1px 2px rgba(0,0,0,.18);transition:transform .15s;}
+        .dsh-vm-switch[aria-checked="true"]::after{transform:translateX(16px);}
+        .dsh-vm-badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;font-weight:500;white-space:nowrap;}
+        .dsh-vm-badge.ok{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary);}
+        .dsh-vm-badge.warn{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary);}
+        .dsh-vm-badge.error{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);}
+        .dsh-vm-banner{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid transparent;border-radius:var(--dsw-radius-md);font-size:12px;line-height:1.6;}
+        .dsh-vm-banner.ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 25%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 8%,transparent);color:var(--dsw-alias-label-primary);}
+        .dsh-vm-banner.error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 25%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 7%,transparent);color:var(--dsw-alias-state-error-primary);}
+        .dsh-vm-banner.warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 25%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent);color:var(--dsw-alias-label-primary);}
+        .dsh-vm-banner-text{flex:1;min-width:0;word-break:break-word;white-space:pre-wrap;}
+        .dsh-vm-loading{display:flex;align-items:center;gap:8px;padding:28px 0;color:var(--dsw-alias-label-tertiary);font-size:13px;}
+        .dsh-vm-spinner{display:inline-block;flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-vm-spin .8s linear infinite;}
+        @keyframes dsh-vm-spin{to{transform:rotate(360deg);}}
+        .dsh-vm-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:start;}
+        .dsh-vm-account{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);}
+        .dsh-vm-account-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+        .dsh-vm-account-title{margin:0;font-size:14px;font-weight:600;}
+        .dsh-vm-account-desc{margin:0;font-size:12px;line-height:1.65;color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-account-meta{display:flex;flex-direction:column;gap:5px;font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);}
+        .dsh-vm-account-meta-row{display:flex;justify-content:space-between;gap:12px;}
+        .dsh-vm-account-meta-key{color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-account-meta-value{min-width:0;text-align:right;word-break:break-word;}
+        .dsh-vm-account-actions{display:flex;flex-wrap:wrap;gap:8px;}
+        .dsh-vm-qr{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);}
+        .dsh-vm-browser-qr{align-items:flex-start;padding:14px 16px;background:var(--dsw-alias-bg-layer-2);}
+        .dsh-vm-browser-qr .dsh-vm-qr-text{text-align:left;}
+        .dsh-vm-qr-image{display:block;width:176px;height:176px;padding:6px;box-sizing:border-box;border-radius:8px;background:#fff;}
+        .dsh-vm-qr-text{margin:0;text-align:center;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);}
+        .dsh-vm-qr-error{color:var(--dsw-alias-state-error-primary);}
+        .dsh-vm-code{display:block;margin-top:6px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:11px;line-height:1.55;word-break:break-all;white-space:normal;}
+        .dsh-vm-list{display:flex;flex-direction:column;}
+        .dsh-vm-list-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid var(--dsw-alias-border-l3);}
+        .dsh-vm-list-row:first-child{border-top:0;}
+        .dsh-vm-list-main{flex:1;min-width:0;}
+        .dsh-vm-list-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);font-weight:500;}
+        .dsh-vm-list-meta{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:3px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-list-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;}
+        .dsh-vm-empty{padding:16px 0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.6;}
+        .dsh-vm-actions{display:flex;flex-wrap:wrap;gap:8px;}
+        .dsh-vm-stack{display:flex;flex-direction:column;gap:8px;}
+        .dsh-vm-inline{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+        .dsh-vm-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.65;}
+        .dsh-vm-result{margin-top:4px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:color-mix(in srgb,var(--dsw-alias-label-primary) 2.5%,transparent);font-size:12px;line-height:1.65;color:var(--dsw-alias-label-secondary);}
+        .dsh-vm-result.ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 25%,transparent);}
+        .dsh-vm-result.error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 25%,transparent);}
+        .dsh-vm-kv{display:grid;grid-template-columns:88px minmax(0,1fr);gap:5px 10px;margin:0;}
+        .dsh-vm-kv dt{color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-kv dd{margin:0;min-width:0;color:var(--dsw-alias-label-secondary);word-break:break-word;}
+        .dsh-vm-pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit;}
+        .dsh-vm-detail{margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);}
+        .dsh-vm-button-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+        .dsh-vm-clear-confirm{padding:10px 12px;border-radius:var(--dsw-radius-md);border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 25%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 7%,transparent);display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--dsw-alias-label-primary);}
+        .dsh-vm-nowrap{white-space:nowrap;}
+        @media (max-width:640px){
+          .dsh-vm-head{flex-wrap:wrap;}
+          .dsh-vm-row{flex-wrap:wrap;align-items:flex-start;}
+          .dsh-vm-row-control{width:100%;justify-content:flex-start;}
+          .dsh-vm-accounts{grid-template-columns:1fr;}
+          .dsh-vm-select{max-width:100%;}
+        }
+      `
+    }
+
+    function SettingsSpinner({ label }) {
+      return h('div', { className: 'dsh-vm-loading' },
+        h('span', { className: 'dsh-vm-spinner', 'aria-hidden': true }),
+        h('span', null, label))
+    }
+
+    function VideoSettingsIcon({ size = 16 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true,
+        style: { display: 'block', flex: 'none' },
+      },
+      h('rect', {
+        x: 1.5, y: 2.5, width: 13, height: 11, rx: 2,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+      }),
+      h('path', { d: 'M6.2 5.2v5.6l4.5-2.8-4.5-2.8Z', fill: 'currentColor' }))
+    }
+
+    function SettingsBadge({ tone, children }) {
+      return h('span', { className: `dsh-vm-badge${tone === undefined ? '' : ` ${tone}`}` }, children)
+    }
+
+    function SettingsSwitch({ checked, onChange, disabled, label }) {
+      return h('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': checked,
+        'aria-label': label,
+        className: 'dsh-vm-switch',
+        disabled,
+        onClick: () => onChange(!checked),
+      })
+    }
+
+    function SettingsSelect({ value, onChange, options, disabled, label }) {
+      return h('select', {
+        className: 'dsh-vm-select',
+        value,
+        disabled,
+        'aria-label': label,
+        onChange: (event) => onChange(event.target.value),
+      }, options.map((option) => h('option', { key: option.value, value: option.value }, option.label)))
+    }
+
+    function SettingsButton({
+      children, onClick, variant = 'secondary', disabled = false, small = false, title, busy = false,
+    }) {
+      const className = `dsh-vm-btn dsh-vm-btn-${variant}${small ? ' dsh-vm-btn-small' : ''}`
+      return h('button', {
+        type: 'button',
+        className,
+        onClick,
+        disabled,
+        title,
+        'aria-busy': busy ? 'true' : undefined,
+      }, busy ? h('span', { className: 'dsh-vm-spinner', 'aria-hidden': true }) : null, children)
+    }
+
+    function SettingsInfoRow({ label, description, children }) {
+      return h('div', { className: 'dsh-vm-row' },
+        h('div', { className: 'dsh-vm-row-main' },
+          h('div', { className: 'dsh-vm-label' }, label),
+          description === undefined || description === null || description === ''
+            ? null
+            : h('div', { className: 'dsh-vm-desc' }, description)),
+        h('div', { className: 'dsh-vm-row-control' }, children))
+    }
+
+    function SettingsSectionHead({ title, description }) {
+      return h('div', { className: 'dsh-vm-section-head' },
+        h('h3', null, title),
+        description === undefined || description === null || description === ''
+          ? null
+          : h('p', null, description))
+    }
+
+    const VIDEO_MODE_UI_ZH = {
+      nav: '视频模式',
+      title: '视频模式',
+      subtitle: '设置视频读取、账号、缓存和电脑操作的默认行为。',
+      refresh: '刷新',
+      refreshing: '刷新中…',
+      loading: '正在加载视频模式设置…',
+      retry: '重试',
+      dismiss: '关闭',
+      saved: '设置已保存',
+      loadFailed: '设置加载失败',
+      saveFailed: '保存失败',
+      actionFailed: '操作失败',
+      hostUnavailable: '视频模式设置接口未加载：请完整重启 DSH。',
+      accountsTitle: '平台账号',
+      accountsDesc: '登录或导入 Cookie 后，受限视频、字幕和图文更容易读取。凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
+      bilibili: '哔哩哔哩',
+      douyin: '抖音',
+      configured: '已配置',
+      notConfigured: '未配置',
+      biliDesc: '扫码登录后可读取需要登录的字幕和部分受限内容。',
+      douyinDesc: '推荐用抖音 App 扫码登录；也可手动导入 Cookie。不保证绕过验证码、私密作品或已删除内容。',
+      qrLogin: '扫码登录',
+      qrRelogin: '重新扫码',
+      testConnection: '测试连接',
+      logout: '退出登录',
+      accountLabel: '账号',
+      uidLabel: 'UID',
+      cookieFields: 'Cookie 字段数',
+      updatedAtLabel: '更新时间',
+      qrTitle: '扫码登录哔哩哔哩',
+      qrHint: '用哔哩哔哩手机客户端扫描二维码，并在手机上确认登录。',
+      qrAlt: '哔哩哔哩登录二维码',
+      qrWaiting: '等待扫码…',
+      qrScanned: '已扫码，请在手机上确认',
+      qrExpired: '二维码已过期，请重新生成',
+      qrRegenerate: '重新生成',
+      douyinQrLogin: '抖音扫码登录',
+      douyinQrRelogin: '重新扫码',
+      douyinQrWaiting: '请用抖音 App 扫描窗口中的二维码并确认。',
+      douyinQrVerifying: '已扫码，正在确认账号…',
+      douyinQrCancel: '取消扫码',
+      douyinQrCancelled: '已取消抖音扫码',
+      douyinQrSuccess: '抖音扫码登录成功',
+      douyinQrBrowserHint: '会打开一个独立的 Edge 扫码窗口，二维码在窗口里显示。登录完成后会自动保存 Cookie 并关闭临时窗口；二维码加载可能需要几秒。若窗口要求二次验证，请按提示完成。',
+      douyinCookieLabel: '抖音 Cookie',
+      douyinCookiePlaceholder: '粘贴抖音 Cookie（单行，可带 Cookie: 前缀）',
+      douyinHint: '手动导入（备用）：在浏览器登录抖音后，从开发者工具的网络请求头复制完整 Cookie；必须包含 sessionid。',
+      douyinSave: '保存并验证',
+      douyinUpdate: '更新 Cookie',
+      clearCookie: '清除 Cookie',
+      biliLoggedOut: '已退出 B 站登录',
+      douyinCleared: '已清除抖音 Cookie',
+      biliLoginSuccess: 'B 站登录成功',
+      cookieSaved: 'Cookie 已保存',
+      biliVerified: 'B 站连接正常',
+      douyinVerified: '抖音 Cookie 可用',
+      notLoggedIn: '还没有登录',
+      viewingTitle: '观看与转写',
+      viewingDesc: '这些是 watch_video 未显式传参时的默认值；Agent 仍可按次覆盖。',
+      framesPerBatch: '每批画面数',
+      framesDesc: '每次最多返回多少帧；越多看到的内容越多，token 也越多。',
+      framesUnit: '张',
+      density: '看片密度',
+      densityDesc: '自动约 60 帧铺满全片，精细约 120 帧。',
+      densityAuto: '自动',
+      densityFine: '精细',
+      transcribe: '旁白转写',
+      transcribeDesc: '使用视频模式设置里已配置的语音识别服务，可能按音频时长计费；已转写片段会缓存。',
+      transcribeOff: '关闭',
+      transcribeAuto: '自动兜底',
+      transcribeAlways: '总是',
+      comments: '默认读取热评',
+      commentsDesc: 'Agent 未显式指定时读取热评。',
+      danmaku: '默认读取弹幕',
+      danmakuDesc: '目前仅 B 站；数量很多时只取节选。',
+      subtitles: '尝试读取字幕',
+      subtitlesDesc: '优先读取中文字幕；需要登录时使用已配置账号。',
+      asrProvider: '语音识别 Provider',
+      asrProviderDesc: '自动会优先使用当前可用且已配置的识别服务。',
+      asrUnavailable: '语音识别服务未启用',
+      asrAuto: '自动',
+      libraryTitle: '缓存与知识库',
+      libraryDesc: '抽到的帧、图文图片、转写和笔记都保存在本地；可自定义视频库目录，清空缓存不会删除笔记。',
+      libraryPath: '视频库路径',
+      libraryPathPlaceholder: '例如 D:\\DSH\\video-library',
+      libraryPathHint: '支持换盘或任意绝对目录。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留，确认无误后可手动删除。',
+      librarySavePath: '仅切换目录',
+      libraryMigrate: '迁移并切换',
+      libraryPathSaved: '视频库目录已更新',
+      libraryPathSame: '新目录和当前视频库是同一个目录',
+      libraryCount: '记录数量',
+      libraryBytes: '占用空间',
+      libraryNotes: '已有笔记',
+      libraryEmpty: '还没有看过的视频或图文。',
+      frameCountUnit: '帧',
+      imageCountUnit: '图',
+      notesYes: '有笔记',
+      notesNo: '无笔记',
+      clearFrames: '清空帧缓存',
+      clearTranscripts: '清空转写',
+      clearAll: '清空帧与转写',
+      confirmFrames: '确定清空所有帧缓存吗？笔记会保留。',
+      confirmTranscripts: '确定清空所有转写吗？笔记会保留。',
+      confirmAll: '确定清空所有帧和转写吗？笔记会保留。',
+      confirmClear: '确认清空',
+      cleared: '缓存已清理',
+      exportNotes: '导出笔记',
+      exported: '笔记已导出',
+      exportPath: '导出文件',
+      exportNone: '还没有可导出的笔记',
+      exportFailed: '导出失败',
+      desktopTitle: '电脑操作与诊断',
+      desktopDesc: '桌面工具按需加载，只把本次需要的工具加入上下文，不会把全部 schema 塞进每次请求。',
+      desktopEnabled: '允许视频模式操作电脑',
+      desktopEnabledDesc: '关闭后，Agent 无法调用 agent-desktop 的任何工具。',
+      desktopStatus: 'agent-desktop',
+      version: '版本',
+      adminLabel: '管理员权限',
+      adminYes: '已以管理员身份运行',
+      adminNo: '不是管理员身份运行',
+      adminHint: '如果快照失败并提示 lease_directory_untrusted，请以管理员身份重启 DSH。',
+      programPath: '程序路径',
+      available: '可用',
+      unavailable: '未找到',
+      toolLoading: '工具加载',
+      toolLoadingOnDemand: '按需加载',
+      testSnapshot: '测试快照',
+      testOk: '桌面快照成功',
+      testFailed: '桌面快照失败',
+      windowsLabel: '窗口数',
+      testWindow: '测试窗口',
+      diagTitle: '链接诊断',
+      diagDesc: '粘贴视频、图文或分享文案，查看平台、类型、最终跳转、可用图片/画面和失败原因。',
+      diagPlaceholder: '粘贴视频链接或分享文案',
+      diagRun: '诊断',
+      diagRunning: '识别中…',
+      diagResult: '诊断结果',
+      diagOk: '可读取',
+      diagFail: '无法解析',
+      platformLabel: '平台',
+      typeLabel: '类型',
+      idLabel: 'ID',
+      titleLabel: '标题',
+      authorLabel: '作者',
+      durationLabel: '时长',
+      resolvedUrlLabel: '最终链接',
+      redirectsLabel: '跳转次数',
+      imageCountLabel: '可用图片',
+      frameableLabel: '可抽帧',
+      subtitleAvailableLabel: '可读字幕',
+      notesLabel: '提示',
+      stageLabel: '阶段',
+      reasonLabel: '原因',
+      diagEmpty: '请先粘贴链接。',
+      yes: '是',
+      no: '否',
+      typeVideo: '视频',
+      typeNote: '图文笔记',
+      typeImage: '图片',
+      typeAudio: '纯音频',
+      typePage: '普通网页',
+      typeUnknown: '未知',
+      platformBilibili: '哔哩哔哩',
+      platformDouyin: '抖音',
+      platformYoutube: 'YouTube',
+      platformDirect: '直链',
+      platformGeneric: '网页',
+      platformUnknown: '未知',
+    }
+
+    const VIDEO_MODE_UI_EN = {
+      nav: 'Video mode',
+      title: 'Video mode',
+      subtitle: 'Defaults for video reading, accounts, cache, and desktop actions.',
+      refresh: 'Refresh',
+      refreshing: 'Refreshing…',
+      loading: 'Loading video mode settings…',
+      retry: 'Retry',
+      dismiss: 'Dismiss',
+      saved: 'Settings saved',
+      loadFailed: 'Could not load settings',
+      saveFailed: 'Could not save settings',
+      actionFailed: 'Action failed',
+      hostUnavailable: 'The video mode settings endpoint is not loaded. Fully restart DSH.',
+      accountsTitle: 'Platform accounts',
+      accountsDesc: 'Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
+      bilibili: 'Bilibili',
+      douyin: 'Douyin',
+      configured: 'Configured',
+      notConfigured: 'Not configured',
+      biliDesc: 'Scan to sign in for subtitles and some restricted content that require an account.',
+      douyinDesc: 'Recommended: scan with the Douyin app, or import a browser Cookie manually. This does not bypass captchas, private posts, or deleted posts.',
+      qrLogin: 'Sign in with QR',
+      qrRelogin: 'Scan again',
+      testConnection: 'Test connection',
+      logout: 'Sign out',
+      accountLabel: 'Account',
+      uidLabel: 'UID',
+      cookieFields: 'Cookie fields',
+      updatedAtLabel: 'Updated',
+      qrTitle: 'Sign in to Bilibili',
+      qrHint: 'Scan the QR code with the Bilibili mobile app and confirm on your phone.',
+      qrAlt: 'Bilibili login QR code',
+      qrWaiting: 'Waiting for scan…',
+      qrScanned: 'Scanned. Confirm on your phone.',
+      qrExpired: 'The QR code expired. Generate a new one.',
+      qrRegenerate: 'Generate again',
+      douyinQrLogin: 'Scan to sign in to Douyin',
+      douyinQrRelogin: 'Scan again',
+      douyinQrWaiting: 'Scan the QR code in the opened window with the Douyin app and confirm.',
+      douyinQrVerifying: 'Scanned. Verifying your account…',
+      douyinQrCancel: 'Cancel scan',
+      douyinQrCancelled: 'Douyin scan cancelled',
+      douyinQrSuccess: 'Signed in to Douyin',
+      douyinQrBrowserHint: 'A separate Edge window opens with Douyin’s own QR code. After sign-in, the Cookie is saved automatically and the temporary window closes. The QR code can take a few seconds to appear. If the window requests additional verification, follow its instructions.',
+      douyinCookieLabel: 'Douyin Cookie',
+      douyinCookiePlaceholder: 'Paste the Douyin Cookie (one line, optionally prefixed with Cookie:)',
+      douyinHint: 'Manual fallback: after signing in on the Douyin website, copy the full Cookie header from the browser network tools. It must include sessionid.',
+      douyinSave: 'Save and verify',
+      douyinUpdate: 'Update Cookie',
+      clearCookie: 'Clear Cookie',
+      biliLoggedOut: 'Signed out of Bilibili',
+      douyinCleared: 'Douyin Cookie cleared',
+      biliLoginSuccess: 'Signed in to Bilibili',
+      cookieSaved: 'Cookie saved',
+      biliVerified: 'Bilibili connection is working',
+      douyinVerified: 'Douyin Cookie is usable',
+      notLoggedIn: 'Not signed in',
+      viewingTitle: 'Watching and transcription',
+      viewingDesc: 'These defaults apply when watch_video is called without an explicit option. The agent can still override them per call.',
+      framesPerBatch: 'Frames per batch',
+      framesDesc: 'Maximum number of frames returned per call. More frames show more detail and use more tokens.',
+      framesUnit: 'frames',
+      density: 'Coverage density',
+      densityDesc: 'Auto aims for about 60 frames across the video; Fine aims for about 120.',
+      densityAuto: 'Auto',
+      densityFine: 'Fine',
+      transcribe: 'Narration transcription',
+      transcribeDesc: 'Uses the speech recognition service configured in video mode. That service may bill by audio duration; transcribed chunks are cached.',
+      transcribeOff: 'Off',
+      transcribeAuto: 'Automatic fallback',
+      transcribeAlways: 'Always',
+      comments: 'Read top comments by default',
+      commentsDesc: 'Used when the agent does not specify the option.',
+      danmaku: 'Read danmaku by default',
+      danmakuDesc: 'Currently Bilibili only. Large sets are sampled.',
+      subtitles: 'Try to read subtitles',
+      subtitlesDesc: 'Prefers Chinese subtitles and uses the configured account when sign-in is required.',
+      asrProvider: 'Speech provider',
+      asrProviderDesc: 'Automatic uses the first available configured recognition service.',
+      asrUnavailable: 'Speech recognition is not enabled',
+      asrAuto: 'Automatic',
+      libraryTitle: 'Cache and knowledge',
+      libraryDesc: 'Extracted frames, image post pictures, transcripts, and notes are stored locally. You can choose a custom library directory; clearing the cache keeps your notes.',
+      libraryPath: 'Video library path',
+      libraryPathPlaceholder: 'For example D:\\DSH\\video-library',
+      libraryPathHint: 'Any absolute directory or drive is supported. “Switch directory” leaves old data where it is. “Migrate and switch” copies the current data to the new directory and keeps the old directory for your review.',
+      librarySavePath: 'Switch directory',
+      libraryMigrate: 'Migrate and switch',
+      libraryPathSaved: 'Video library directory updated',
+      libraryPathSame: 'The destination is already the active video library',
+      libraryCount: 'Items',
+      libraryBytes: 'Disk usage',
+      libraryNotes: 'With notes',
+      libraryEmpty: 'No watched videos or image posts yet.',
+      frameCountUnit: 'frames',
+      imageCountUnit: 'images',
+      notesYes: 'Has notes',
+      notesNo: 'No notes',
+      clearFrames: 'Clear frame cache',
+      clearTranscripts: 'Clear transcripts',
+      clearAll: 'Clear frames and transcripts',
+      confirmFrames: 'Clear all cached frames? Notes will be kept.',
+      confirmTranscripts: 'Clear all transcripts? Notes will be kept.',
+      confirmAll: 'Clear all frames and transcripts? Notes will be kept.',
+      confirmClear: 'Clear now',
+      cleared: 'Cache cleared',
+      exportNotes: 'Export notes',
+      exported: 'Notes exported',
+      exportPath: 'Export file',
+      exportNone: 'There are no notes to export yet.',
+      exportFailed: 'Export failed',
+      desktopTitle: 'Desktop actions and diagnostics',
+      desktopDesc: 'Desktop tools are loaded on demand, so only the tools needed for this task enter the context instead of all schemas on every request.',
+      desktopEnabled: 'Allow desktop actions in video mode',
+      desktopEnabledDesc: 'When off, the agent cannot call any agent-desktop tool.',
+      desktopStatus: 'agent-desktop',
+      version: 'Version',
+      adminLabel: 'Administrator access',
+      adminYes: 'Running as administrator',
+      adminNo: 'Not running as administrator',
+      adminHint: 'If a snapshot fails with lease_directory_untrusted, restart DSH as administrator.',
+      programPath: 'Program path',
+      available: 'Available',
+      unavailable: 'Not found',
+      toolLoading: 'Tool loading',
+      toolLoadingOnDemand: 'On demand',
+      testSnapshot: 'Test snapshot',
+      testOk: 'Desktop snapshot succeeded',
+      testFailed: 'Desktop snapshot failed',
+      windowsLabel: 'Windows',
+      testWindow: 'Test window',
+      diagTitle: 'Link diagnostics',
+      diagDesc: 'Paste a video, image post, or share text to see its platform, type, final redirect, available images or frames, and failures.',
+      diagPlaceholder: 'Paste a video link or share text',
+      diagRun: 'Diagnose',
+      diagRunning: 'Resolving…',
+      diagResult: 'Diagnosis',
+      diagOk: 'Readable',
+      diagFail: 'Could not resolve',
+      platformLabel: 'Platform',
+      typeLabel: 'Type',
+      idLabel: 'ID',
+      titleLabel: 'Title',
+      authorLabel: 'Author',
+      durationLabel: 'Duration',
+      resolvedUrlLabel: 'Final URL',
+      redirectsLabel: 'Redirects',
+      imageCountLabel: 'Available images',
+      frameableLabel: 'Frameable',
+      subtitleAvailableLabel: 'Readable subtitles',
+      notesLabel: 'Notes',
+      stageLabel: 'Stage',
+      reasonLabel: 'Reason',
+      diagEmpty: 'Paste a link first.',
+      yes: 'Yes',
+      no: 'No',
+      typeVideo: 'Video',
+      typeNote: 'Image post',
+      typeImage: 'Image',
+      typeAudio: 'Audio only',
+      typePage: 'Web page',
+      typeUnknown: 'Unknown',
+      platformBilibili: 'Bilibili',
+      platformDouyin: 'Douyin',
+      platformYoutube: 'YouTube',
+      platformDirect: 'Direct URL',
+      platformGeneric: 'Web page',
+      platformUnknown: 'Unknown',
+    }
+
+    const VIDEO_MODE_UI_LOCALES = {
+      zh: VIDEO_MODE_UI_ZH,
+      en: VIDEO_MODE_UI_EN,
+      ja: VIDEO_MODE_UI_EN,
+      es: VIDEO_MODE_UI_EN,
+      fr: VIDEO_MODE_UI_EN,
+      de: VIDEO_MODE_UI_EN,
+      ru: VIDEO_MODE_UI_EN,
+      pt: VIDEO_MODE_UI_EN,
+    }
+
+    function contentTypeName(t, type) {
+      if (type === 'video') return t('typeVideo')
+      if (type === 'note') return t('typeNote')
+      if (type === 'image') return t('typeImage')
+      if (type === 'audio') return t('typeAudio')
+      if (type === 'page') return t('typePage')
+      return t('typeUnknown')
+    }
+
+    function platformDisplayName(t, platform) {
+      if (platform === 'bilibili') return t('platformBilibili')
+      if (platform === 'douyin') return t('platformDouyin')
+      if (platform === 'youtube') return t('platformYoutube')
+      if (platform === 'direct') return t('platformDirect')
+      if (platform === 'generic') return t('platformGeneric')
+      return t('platformUnknown')
+    }
+
+    function safeErrorText(error) {
+      if (error instanceof Error) return error.message
+      if (typeof error === 'string') return error
+      try {
+        return JSON.stringify(error)
+      } catch {
+        return String(error)
+      }
+    }
+
+    function SettingsMetaRow({ label, value }) {
+      return h('div', { className: 'dsh-vm-account-meta-row' },
+        h('span', { className: 'dsh-vm-account-meta-key' }, label),
+        h('span', { className: 'dsh-vm-account-meta-value' }, value))
+    }
+
+    function VideoSettingsSection({ api, t }) {
+      const [snapshot, setSnapshot] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [saving, setSaving] = useState(false)
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const [warning, setWarning] = useState('')
+      const [notice, setNotice] = useState('')
+      const [qr, setQr] = useState(null)
+      const [douyinQr, setDouyinQr] = useState(null)
+      const [cookieDraft, setCookieDraft] = useState('')
+      const [diagnoseUrl, setDiagnoseUrl] = useState('')
+      const [diagnoseResult, setDiagnoseResult] = useState(null)
+      const [diagnoseBusy, setDiagnoseBusy] = useState(false)
+      const [desktopResult, setDesktopResult] = useState(null)
+      const [confirmClear, setConfirmClear] = useState(null)
+      const [exportResult, setExportResult] = useState('')
+      const [libraryDirDraft, setLibraryDirDraft] = useState('')
+
+      const aliveRef = useRef(true)
+      const noticeTimerRef = useRef(undefined)
+      const pollSessionRef = useRef(0)
+      const pollTimerRef = useRef(undefined)
+      const douyinPollSessionRef = useRef(0)
+      const douyinPollTimerRef = useRef(undefined)
+      const libraryDirDirtyRef = useRef(false)
+
+      async function load(showSpinner = true) {
+        if (showSpinner && aliveRef.current) setLoading(true)
+        if (aliveRef.current) setError('')
+        try {
+          const next = await api.snapshot()
+          if (!aliveRef.current) return
+          if (next === null || typeof next !== 'object') throw new Error('empty snapshot')
+          setSnapshot(next)
+          if (!libraryDirDirtyRef.current && typeof next.library?.dir === 'string') {
+            setLibraryDirDraft(next.library.dir)
+          }
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('loadFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setLoading(false)
+        }
+      }
+
+      useEffect(() => {
+        aliveRef.current = true
+        void load(true)
+        return () => {
+          aliveRef.current = false
+          pollSessionRef.current += 1
+          if (pollTimerRef.current !== undefined) {
+            clearTimeout(pollTimerRef.current)
+            pollTimerRef.current = undefined
+          }
+          douyinPollSessionRef.current += 1
+          if (douyinPollTimerRef.current !== undefined) {
+            clearTimeout(douyinPollTimerRef.current)
+            douyinPollTimerRef.current = undefined
+          }
+          if (noticeTimerRef.current !== undefined) {
+            clearTimeout(noticeTimerRef.current)
+            noticeTimerRef.current = undefined
+          }
+          void api.douyinQrCancel().catch(() => {})
+        }
+      }, [])
+
+      function flash(text) {
+        if (!aliveRef.current) return
+        setNotice(text)
+        if (noticeTimerRef.current !== undefined) clearTimeout(noticeTimerRef.current)
+        noticeTimerRef.current = setTimeout(() => {
+          if (aliveRef.current) setNotice('')
+        }, 4000)
+      }
+
+      function stopPolling() {
+        pollSessionRef.current += 1
+        if (pollTimerRef.current !== undefined) {
+          clearTimeout(pollTimerRef.current)
+          pollTimerRef.current = undefined
+        }
+      }
+
+      function schedulePoll(qrcodeKey, session) {
+        if (!aliveRef.current || session !== pollSessionRef.current) return
+        pollTimerRef.current = setTimeout(() => {
+          pollTimerRef.current = undefined
+          void pollBilibili(qrcodeKey, session)
+        }, 2000)
+      }
+
+      async function pollBilibili(qrcodeKey, session) {
+        if (!aliveRef.current || session !== pollSessionRef.current) return
+        let result
+        try {
+          result = await api.bilibiliQrPoll(qrcodeKey)
+        } catch (problem) {
+          if (aliveRef.current && session === pollSessionRef.current) {
+            setQr((previous) => previous !== null && previous.qrcodeKey === qrcodeKey
+              ? { ...previous, status: 'error', message: safeErrorText(problem) }
+              : previous)
+          }
+          return
+        }
+        if (!aliveRef.current || session !== pollSessionRef.current) return
+        if (!result || result.ok === false) {
+          setQr((previous) => previous !== null && previous.qrcodeKey === qrcodeKey
+            ? { ...previous, status: 'error', message: result?.message ?? t('actionFailed') }
+            : previous)
+          return
+        }
+        if (result.status === 'waiting' || result.status === 'scanned') {
+          setQr((previous) => previous !== null && previous.qrcodeKey === qrcodeKey
+            ? { ...previous, status: result.status }
+            : previous)
+          schedulePoll(qrcodeKey, session)
+          return
+        }
+        if (result.status === 'expired') {
+          setQr((previous) => previous !== null && previous.qrcodeKey === qrcodeKey
+            ? { ...previous, status: 'expired' }
+            : previous)
+          return
+        }
+        if (result.status === 'confirmed') {
+          stopPolling()
+          setQr(null)
+          setWarning('')
+          flash(t('biliLoginSuccess'))
+          await load(false)
+        }
+      }
+
+      function stopDouyinPolling() {
+        douyinPollSessionRef.current += 1
+        if (douyinPollTimerRef.current !== undefined) {
+          clearTimeout(douyinPollTimerRef.current)
+          douyinPollTimerRef.current = undefined
+        }
+      }
+
+      function scheduleDouyinPoll(session) {
+        if (!aliveRef.current || session !== douyinPollSessionRef.current) return
+        douyinPollTimerRef.current = setTimeout(() => {
+          douyinPollTimerRef.current = undefined
+          void pollDouyin(session)
+        }, 2000)
+      }
+
+      async function pollDouyin(session) {
+        if (!aliveRef.current || session !== douyinPollSessionRef.current) return
+        let result
+        try {
+          result = await api.douyinQrPoll()
+        } catch (problem) {
+          if (!aliveRef.current || session !== douyinPollSessionRef.current) return
+          setDouyinQr(null)
+          setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+          return
+        }
+        if (!aliveRef.current || session !== douyinPollSessionRef.current) return
+        if (result && result.ok === true && (result.status === 'waiting' || result.status === 'verifying')) {
+          setDouyinQr((previous) => previous === null
+            ? previous
+            : {
+                ...previous,
+                status: result.status,
+                message: result.status === 'verifying' ? t('douyinQrVerifying') : previous.message,
+              })
+          scheduleDouyinPoll(session)
+          return
+        }
+        if (result && result.ok === true && result.status === 'confirmed') {
+          stopDouyinPolling()
+          setDouyinQr(null)
+          if (result.verified === false) {
+            setWarning(result.message ?? t('douyinQrSuccess'))
+          } else {
+            setWarning('')
+            flash(result.message ?? t('douyinQrSuccess'))
+          }
+          await load(false)
+          return
+        }
+        setDouyinQr(null)
+        if (result?.status === 'cancelled') {
+          flash(t('douyinQrCancelled'))
+        } else {
+          setError(result?.message ?? t('actionFailed'))
+        }
+      }
+
+      async function startDouyinQrLogin() {
+        if (busy !== '') return
+        stopDouyinPolling()
+        setDouyinQr(null)
+        setError('')
+        setWarning('')
+        setBusy('douyin-qr-start')
+        try {
+          const result = await api.douyinQrStart()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          const session = douyinPollSessionRef.current
+          setDouyinQr({
+            status: 'waiting',
+            browser: typeof result.browser === 'string' ? result.browser : '',
+            message: typeof result.message === 'string' && result.message !== ''
+              ? result.message
+              : t('douyinQrWaiting'),
+          })
+          scheduleDouyinPoll(session)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function cancelDouyinQrLogin() {
+        if (busy !== '') return
+        stopDouyinPolling()
+        setError('')
+        setWarning('')
+        setBusy('douyin-qr-cancel')
+        try {
+          const result = await api.douyinQrCancel()
+          if (!aliveRef.current) return
+          setDouyinQr(null)
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('douyinQrCancelled'))
+        } catch (problem) {
+          if (aliveRef.current) {
+            setDouyinQr(null)
+            setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+          }
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function startBilibiliLogin() {
+        if (busy !== '') return
+        stopPolling()
+        setQr(null)
+        setError('')
+        setWarning('')
+        setBusy('bili-start')
+        try {
+          const result = await api.bilibiliQrStart()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false || typeof result.qrImage !== 'string') {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          const session = pollSessionRef.current
+          setQr({
+            qrImage: result.qrImage,
+            url: result.url,
+            qrcodeKey: result.qrcodeKey,
+            status: 'waiting',
+            message: '',
+          })
+          schedulePoll(result.qrcodeKey, session)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function testBilibili() {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy('bili-test')
+        try {
+          const result = await api.bilibiliTest()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('biliVerified'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function logoutBilibili() {
+        if (busy !== '') return
+        stopPolling()
+        setQr(null)
+        setError('')
+        setWarning('')
+        setBusy('bili-logout')
+        try {
+          const result = await api.bilibiliLogout()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('biliLoggedOut'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function saveDouyin() {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy('douyin-save')
+        try {
+          const result = await api.douyinCookieSave(cookieDraft)
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          setCookieDraft('')
+          if (result.verified === false) {
+            setWarning(result.message ?? t('actionFailed'))
+          } else {
+            flash(t('cookieSaved'))
+          }
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function testDouyin() {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy('douyin-test')
+        try {
+          const result = await api.douyinTest()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('douyinVerified'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function logoutDouyin() {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy('douyin-logout')
+        try {
+          const result = await api.douyinLogout()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('douyinCleared'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function savePatch(patch) {
+        if (saving) return
+        setSaving(true)
+        setError('')
+        setWarning('')
+        try {
+          const settings = await api.updateSettings(patch)
+          if (!aliveRef.current) return
+          if (settings === null || typeof settings !== 'object') throw new Error('empty settings')
+          setSnapshot((previous) => (previous === null ? previous : { ...previous, settings }))
+          flash(t('saved'))
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('saveFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setSaving(false)
+        }
+      }
+
+      async function changeAsrProvider(providerId) {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy('asr')
+        try {
+          const result = await api.setAsrProvider(providerId)
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('saved'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function clearCache(scope) {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy('library-clear')
+        try {
+          const result = await api.clearCache(scope)
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          setConfirmClear(null)
+          flash(t('cleared'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function exportNotes() {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setExportResult('')
+        setBusy('export')
+        try {
+          const result = await api.exportNotes()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setWarning(result?.message ?? t('exportFailed'))
+            return
+          }
+          setExportResult(typeof result.path === 'string' ? result.path : '')
+          flash(t('exported'))
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('exportFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function changeLibraryDirectory(migrate) {
+        if (busy !== '') return
+        const target = libraryDirDraft.trim()
+        if (target === '') return
+        if (snapshot !== null && target === snapshot.library.dir) {
+          setWarning(t('libraryPathSame'))
+          return
+        }
+        setError('')
+        setWarning('')
+        setExportResult('')
+        setBusy(migrate ? 'library-migrate' : 'library-save')
+        try {
+          if (migrate) {
+            const result = await api.migrateLibrary(target)
+            if (!aliveRef.current) return
+            if (!result || result.ok === false) {
+              setError(result?.message ?? t('actionFailed'))
+              return
+            }
+            libraryDirDirtyRef.current = false
+            setLibraryDirDraft(typeof result.path === 'string' ? result.path : target)
+            flash(typeof result.message === 'string' && result.message !== '' ? result.message : t('libraryPathSaved'))
+          } else {
+            const settings = await api.updateSettings({ libraryDir: target })
+            if (!aliveRef.current) return
+            if (settings === null || typeof settings !== 'object' || typeof settings.libraryDir !== 'string') {
+              throw new Error('empty settings')
+            }
+            libraryDirDirtyRef.current = false
+            setLibraryDirDraft(settings.libraryDir)
+            setSnapshot((previous) => previous === null
+              ? previous
+              : { ...previous, settings, library: { ...previous.library, dir: settings.libraryDir } })
+            flash(t('libraryPathSaved'))
+          }
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function runDesktopTest() {
+        if (busy !== '') return
+        setDesktopResult(null)
+        setError('')
+        setWarning('')
+        setBusy('desktop-test')
+        try {
+          const result = await api.desktopTest()
+          if (aliveRef.current) setDesktopResult(result ?? { ok: false, message: t('actionFailed') })
+        } catch (problem) {
+          if (aliveRef.current) setDesktopResult({ ok: false, message: safeErrorText(problem) })
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function runDiagnose() {
+        const text = diagnoseUrl.trim()
+        if (text === '') {
+          setError(t('diagEmpty'))
+          return
+        }
+        if (diagnoseBusy) return
+        setDiagnoseBusy(true)
+        setError('')
+        setWarning('')
+        setDiagnoseResult(null)
+        try {
+          const result = await api.diagnoseLink(text)
+          if (aliveRef.current) setDiagnoseResult(result ?? { ok: false, message: t('actionFailed'), requestedUrl: text })
+        } catch (problem) {
+          if (aliveRef.current) setDiagnoseResult({ ok: false, message: safeErrorText(problem), requestedUrl: text })
+        } finally {
+          if (aliveRef.current) setDiagnoseBusy(false)
+        }
+      }
+
+      function refreshAll() {
+        setWarning('')
+        setNotice('')
+        void load(true)
+      }
+
+      function renderHeader() {
+        return h('div', { className: 'dsh-vm-head' },
+          h('div', null,
+            h('h2', null, t('title')),
+            h('p', { className: 'dsh-vm-subtitle' }, t('subtitle'))),
+          h(SettingsButton, {
+            variant: 'secondary',
+            busy: loading,
+            disabled: loading || saving || busy !== '',
+            onClick: refreshAll,
+          }, loading ? t('refreshing') : t('refresh')))
+      }
+
+      function renderBanners() {
+        return [
+          error !== ''
+            ? h('div', { key: 'error', className: 'dsh-vm-banner error', role: 'alert' },
+              h('span', { className: 'dsh-vm-banner-text' }, error),
+              h(SettingsButton, { variant: 'ghost', small: true, onClick: () => setError('') }, t('dismiss')))
+            : null,
+          warning !== ''
+            ? h('div', { key: 'warning', className: 'dsh-vm-banner warn', role: 'status' },
+              h('span', { className: 'dsh-vm-banner-text' }, warning),
+              h(SettingsButton, { variant: 'ghost', small: true, onClick: () => setWarning('') }, t('dismiss')))
+            : null,
+          notice !== ''
+            ? h('div', { key: 'notice', className: 'dsh-vm-banner ok', role: 'status' },
+              h('span', { className: 'dsh-vm-banner-text' }, notice),
+              h(SettingsButton, { variant: 'ghost', small: true, onClick: () => setNotice('') }, t('dismiss')))
+            : null,
+        ]
+      }
+
+      function renderBilibiliCard() {
+        const account = snapshot.accounts.bilibili
+        const qrStatus =
+          qr === null
+            ? ''
+            : qr.status === 'waiting'
+              ? t('qrWaiting')
+              : qr.status === 'scanned'
+                ? t('qrScanned')
+                : qr.status === 'expired'
+                  ? t('qrExpired')
+                  : qr.status === 'error'
+                    ? qr.message || t('actionFailed')
+                    : ''
+        return h('div', { className: 'dsh-vm-account' },
+          h('div', { className: 'dsh-vm-account-head' },
+            h('h4', { className: 'dsh-vm-account-title' }, t('bilibili')),
+            h(SettingsBadge, { tone: account.configured ? 'ok' : undefined },
+              account.configured ? t('configured') : t('notConfigured'))),
+          h('p', { className: 'dsh-vm-account-desc' }, t('biliDesc')),
+          account.configured
+            ? h('div', { className: 'dsh-vm-account-meta' },
+              account.account.name !== '' ? h(SettingsMetaRow, { label: t('accountLabel'), value: account.account.name }) : null,
+              account.account.uid !== '' ? h(SettingsMetaRow, { label: t('uidLabel'), value: account.account.uid }) : null,
+              account.cookieFields > 0 ? h(SettingsMetaRow, { label: t('cookieFields'), value: String(account.cookieFields) }) : null,
+              account.updatedAt !== ''
+                ? h(SettingsMetaRow, { label: t('updatedAtLabel'), value: formatDateTime(account.updatedAt) })
+                : null)
+            : null,
+          qr !== null
+            ? h('div', { className: 'dsh-vm-qr' },
+              h('img', { className: 'dsh-vm-qr-image', src: qr.qrImage, alt: t('qrAlt') }),
+              h('p', {
+                className: `dsh-vm-qr-text${qr.status === 'expired' || qr.status === 'error' ? ' dsh-vm-qr-error' : ''}`,
+              }, qrStatus),
+              h(SettingsButton, {
+                variant: 'secondary',
+                small: true,
+                disabled: busy !== '',
+                onClick: () => void startBilibiliLogin(),
+              }, qr.status === 'expired' || qr.status === 'error' ? t('qrRegenerate') : t('qrRelogin')))
+            : null,
+          qr !== null ? h('p', { className: 'dsh-vm-hint' }, t('qrHint')) : null,
+          h('div', { className: 'dsh-vm-account-actions' },
+            h(SettingsButton, {
+              variant: 'primary',
+              busy: busy === 'bili-start',
+              disabled: busy !== '' || qr !== null,
+              onClick: () => void startBilibiliLogin(),
+            }, account.configured ? t('qrRelogin') : t('qrLogin')),
+            account.configured
+              ? h(SettingsButton, {
+                busy: busy === 'bili-test',
+                disabled: busy !== '',
+                onClick: () => void testBilibili(),
+              }, t('testConnection'))
+              : null,
+            account.configured
+              ? h(SettingsButton, {
+                variant: 'ghost',
+                busy: busy === 'bili-logout',
+                disabled: busy !== '',
+                onClick: () => void logoutBilibili(),
+              }, t('logout'))
+              : null))
+      }
+
+      function renderDouyinCard() {
+        const account = snapshot.accounts.douyin
+        const qrActive = douyinQr !== null
+        return h('div', { className: 'dsh-vm-account' },
+          h('div', { className: 'dsh-vm-account-head' },
+            h('h4', { className: 'dsh-vm-account-title' }, t('douyin')),
+            h(SettingsBadge, { tone: account.configured ? 'ok' : undefined },
+              account.configured ? t('configured') : t('notConfigured'))),
+          h('p', { className: 'dsh-vm-account-desc' }, t('douyinDesc')),
+          account.configured
+            ? h('div', { className: 'dsh-vm-account-meta' },
+              account.account.name !== '' ? h(SettingsMetaRow, { label: t('accountLabel'), value: account.account.name }) : null,
+              account.account.uid !== '' ? h(SettingsMetaRow, { label: t('uidLabel'), value: account.account.uid }) : null,
+              account.cookieFields > 0 ? h(SettingsMetaRow, { label: t('cookieFields'), value: String(account.cookieFields) }) : null,
+              account.updatedAt !== ''
+                ? h(SettingsMetaRow, { label: t('updatedAtLabel'), value: formatDateTime(account.updatedAt) })
+                : null)
+            : null,
+          qrActive
+            ? h('div', { className: 'dsh-vm-qr dsh-vm-browser-qr' },
+              h('p', { className: 'dsh-vm-qr-text' },
+                douyinQr.status === 'verifying' ? t('douyinQrVerifying') : douyinQr.message),
+              h(SettingsButton, {
+                variant: 'secondary',
+                small: true,
+                busy: busy === 'douyin-qr-cancel',
+                disabled: busy !== '',
+                onClick: () => void cancelDouyinQrLogin(),
+              }, t('douyinQrCancel')))
+            : h(React.Fragment, null,
+              h('div', { className: 'dsh-vm-account-actions' },
+                h(SettingsButton, {
+                  variant: 'primary',
+                  busy: busy === 'douyin-qr-start',
+                  disabled: busy !== '',
+                  onClick: () => void startDouyinQrLogin(),
+                }, account.configured ? t('douyinQrRelogin') : t('douyinQrLogin'))),
+              h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')),
+              h('div', { className: 'dsh-vm-stack' },
+                h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-douyin-cookie' }, t('douyinCookieLabel')),
+                h('input', {
+                  id: 'dsh-vm-douyin-cookie',
+                  type: 'password',
+                  className: 'dsh-vm-input',
+                  autoComplete: 'off',
+                  spellCheck: false,
+                  placeholder: t('douyinCookiePlaceholder'),
+                  value: cookieDraft,
+                  onChange: (event) => setCookieDraft(event.target.value),
+                }),
+                h('p', { className: 'dsh-vm-hint' }, t('douyinHint')),
+                h('div', { className: 'dsh-vm-account-actions' },
+                  h(SettingsButton, {
+                    variant: 'primary',
+                    busy: busy === 'douyin-save',
+                    disabled: busy !== '' || cookieDraft.trim() === '',
+                    onClick: () => void saveDouyin(),
+                  }, account.configured ? t('douyinUpdate') : t('douyinSave')),
+                  account.configured
+                    ? h(SettingsButton, {
+                      busy: busy === 'douyin-test',
+                      disabled: busy !== '',
+                      onClick: () => void testDouyin(),
+                    }, t('testConnection'))
+                    : null,
+                  account.configured
+                    ? h(SettingsButton, {
+                      variant: 'ghost',
+                      busy: busy === 'douyin-logout',
+                      disabled: busy !== '',
+                      onClick: () => void logoutDouyin(),
+                    }, t('clearCookie'))
+                    : null))))
+      }
+
+      function renderViewing() {
+        const settings = snapshot.settings
+        const speech = snapshot.speech
+        const providerOptions = [{ value: 'auto', label: t('asrAuto') }]
+        const selection = speech?.selection
+        const currentProvider =
+          selection !== null && selection !== undefined && selection.mode === 'explicit'
+            ? selection.providerId
+            : 'auto'
+        if (speech?.available === true) {
+          for (const provider of speech.providers ?? []) {
+            providerOptions.push({ value: provider.id, label: provider.name !== '' ? provider.name : provider.id })
+          }
+          if (currentProvider !== 'auto' && !providerOptions.some((option) => option.value === currentProvider)) {
+            providerOptions.push({ value: currentProvider, label: currentProvider })
+          }
+        }
+        return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+          h(SettingsInfoRow, { label: t('framesPerBatch'), description: t('framesDesc') },
+            h(SettingsSelect, {
+              value: String(settings.framesPerBatch),
+              label: t('framesPerBatch'),
+              disabled: saving,
+              options: [8, 12, 16].map((count) => ({ value: String(count), label: `${count} ${t('framesUnit')}` })),
+              onChange: (value) => void savePatch({ framesPerBatch: Number(value) }),
+            })),
+          h(SettingsInfoRow, { label: t('density'), description: t('densityDesc') },
+            h(SettingsSelect, {
+              value: settings.density,
+              label: t('density'),
+              disabled: saving,
+              options: [
+                { value: 'auto', label: t('densityAuto') },
+                { value: 'fine', label: t('densityFine') },
+              ],
+              onChange: (value) => void savePatch({ density: value }),
+            })),
+          h(SettingsInfoRow, { label: t('transcribe'), description: t('transcribeDesc') },
+            h(SettingsSelect, {
+              value: settings.transcribeMode,
+              label: t('transcribe'),
+              disabled: saving,
+              options: [
+                { value: 'off', label: t('transcribeOff') },
+                { value: 'auto', label: t('transcribeAuto') },
+                { value: 'always', label: t('transcribeAlways') },
+              ],
+              onChange: (value) => void savePatch({ transcribeMode: value }),
+            })),
+          h(SettingsInfoRow, { label: t('asrProvider'), description: t('asrProviderDesc') },
+            speech?.available === true
+              ? h(SettingsSelect, {
+                value: currentProvider,
+                label: t('asrProvider'),
+                disabled: saving || busy !== '',
+                options: providerOptions,
+                onChange: (value) => void changeAsrProvider(value),
+              })
+              : h('span', { className: 'dsh-vm-hint' }, t('asrUnavailable'))),
+          h(SettingsInfoRow, { label: t('comments'), description: t('commentsDesc') },
+            h(SettingsSwitch, {
+              checked: settings.comments,
+              disabled: saving,
+              label: t('comments'),
+              onChange: (value) => void savePatch({ comments: value }),
+            })),
+          h(SettingsInfoRow, { label: t('danmaku'), description: t('danmakuDesc') },
+            h(SettingsSwitch, {
+              checked: settings.danmaku,
+              disabled: saving,
+              label: t('danmaku'),
+              onChange: (value) => void savePatch({ danmaku: value }),
+            })),
+          h(SettingsInfoRow, { label: t('subtitles'), description: t('subtitlesDesc') },
+            h(SettingsSwitch, {
+              checked: settings.subtitles,
+              disabled: saving,
+              label: t('subtitles'),
+              onChange: (value) => void savePatch({ subtitles: value }),
+            })))
+      }
+
+      function renderLibrary() {
+        const library = snapshot.library
+        const videos = library.videos ?? []
+        const confirmText =
+          confirmClear === 'frames'
+            ? t('confirmFrames')
+            : confirmClear === 'transcripts'
+              ? t('confirmTranscripts')
+              : confirmClear === 'all'
+                ? t('confirmAll')
+                : ''
+        return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+          h('div', { className: 'dsh-vm-block dsh-vm-block-first' },
+            h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-library-dir' }, t('libraryPath')),
+            h('input', {
+              id: 'dsh-vm-library-dir',
+              type: 'text',
+              className: 'dsh-vm-input',
+              spellCheck: false,
+              placeholder: t('libraryPathPlaceholder'),
+              value: libraryDirDraft,
+              disabled: busy !== '' || saving,
+              onChange: (event) => {
+                libraryDirDirtyRef.current = true
+                setLibraryDirDraft(event.target.value)
+              },
+            }),
+            h('p', { className: 'dsh-vm-hint' }, t('libraryPathHint')),
+            h('div', { className: 'dsh-vm-account-actions' },
+              h(SettingsButton, {
+                variant: 'primary',
+                busy: busy === 'library-migrate',
+                disabled: busy !== '' || saving || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                onClick: () => void changeLibraryDirectory(true),
+              }, t('libraryMigrate')),
+              h(SettingsButton, {
+                variant: 'secondary',
+                busy: busy === 'library-save',
+                disabled: busy !== '' || saving || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                onClick: () => void changeLibraryDirectory(false),
+              }, t('librarySavePath')))),
+          h(SettingsInfoRow, { label: t('libraryCount') },
+            h('span', { className: 'dsh-vm-hint' }, String(library.count))),
+          h(SettingsInfoRow, { label: t('libraryBytes') },
+            h('span', { className: 'dsh-vm-hint' }, formatBytes(library.bytes))),
+          h(SettingsInfoRow, { label: t('libraryNotes') },
+            h('span', { className: 'dsh-vm-hint' }, String(library.notesCount))),
+          h('div', { className: 'dsh-vm-block' },
+            h('div', { className: 'dsh-vm-label' }, t('libraryTitle')),
+            confirmClear !== null
+              ? h('div', { className: 'dsh-vm-clear-confirm' },
+                h('span', null, confirmText),
+                h('div', { className: 'dsh-vm-button-row' },
+                  h(SettingsButton, {
+                    variant: 'danger',
+                    busy: busy === 'library-clear',
+                    disabled: busy !== '',
+                    onClick: () => void clearCache(confirmClear),
+                  }, t('confirmClear')),
+                  h(SettingsButton, {
+                    variant: 'ghost',
+                    disabled: busy !== '',
+                    onClick: () => setConfirmClear(null),
+                  }, t('dismiss'))))
+              : h('div', { className: 'dsh-vm-actions' },
+                h(SettingsButton, { disabled: busy !== '', onClick: () => setConfirmClear('frames') }, t('clearFrames')),
+                h(SettingsButton, { disabled: busy !== '', onClick: () => setConfirmClear('transcripts') }, t('clearTranscripts')),
+                h(SettingsButton, { disabled: busy !== '', onClick: () => setConfirmClear('all') }, t('clearAll')),
+                h(SettingsButton, {
+                  variant: 'primary',
+                  busy: busy === 'export',
+                  disabled: busy !== '',
+                  onClick: () => void exportNotes(),
+                }, t('exportNotes'))),
+            exportResult !== ''
+              ? h('div', { className: 'dsh-vm-detail' },
+                h('div', { className: 'dsh-vm-label' }, t('exportPath')),
+                h('code', { className: 'dsh-vm-code' }, exportResult))
+              : null,
+            h('div', { className: 'dsh-vm-list' },
+              videos.length === 0
+                ? h('div', { className: 'dsh-vm-empty' }, t('libraryEmpty'))
+                : videos.map((video, index) =>
+                  h('div', { className: 'dsh-vm-list-row', key: `${video.id}:${index}` },
+                    h('div', { className: 'dsh-vm-list-main' },
+                      h('div', { className: 'dsh-vm-list-title', title: video.title || video.url }, video.title || video.url),
+                      h('div', { className: 'dsh-vm-list-meta' },
+                        h('span', null, platformDisplayName(t, video.platform)),
+                        h('span', null, contentTypeName(t, video.type)),
+                        video.type === 'note'
+                          ? h('span', null, `${video.frames} ${t('imageCountUnit')}`)
+                          : h('span', null, `${formatClock(video.duration)} · ${video.frames} ${t('frameCountUnit')}`))),
+                    h('div', { className: 'dsh-vm-list-side' },
+                      h('span', null, video.hasNotes ? t('notesYes') : t('notesNo')),
+                      h('span', null, formatDateTime(video.updatedAt))))))))
+      }
+
+      function renderDesktop() {
+        const desktop = snapshot.desktop
+        const admin = desktop.admin
+        return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+          h(SettingsInfoRow, { label: t('desktopEnabled'), description: t('desktopEnabledDesc') },
+            h(SettingsSwitch, {
+              checked: snapshot.settings.desktopEnabled,
+              disabled: saving,
+              label: t('desktopEnabled'),
+              onChange: (value) => void savePatch({ desktopEnabled: value }),
+            })),
+          h(SettingsInfoRow, { label: t('desktopStatus') },
+            h(SettingsBadge, { tone: desktop.available ? 'ok' : 'warn' },
+              desktop.available ? t('available') : t('unavailable'))),
+          h(SettingsInfoRow, { label: t('version') },
+            h('span', { className: 'dsh-vm-hint' }, desktop.version || '—')),
+          h(SettingsInfoRow, { label: t('adminLabel') },
+            admin === undefined
+              ? h('span', { className: 'dsh-vm-hint' }, '—')
+              : h(SettingsBadge, { tone: admin ? 'ok' : 'warn' }, admin ? t('adminYes') : t('adminNo'))),
+          h(SettingsInfoRow, { label: t('toolLoading') },
+            h('span', { className: 'dsh-vm-hint' }, t('toolLoadingOnDemand'))),
+          h('div', { className: 'dsh-vm-row' },
+            h('div', { className: 'dsh-vm-row-main' },
+              h('div', { className: 'dsh-vm-label' }, t('programPath')),
+              h('code', { className: 'dsh-vm-code' }, desktop.path))),
+          admin === false
+            ? h('div', { className: 'dsh-vm-block' }, h('p', { className: 'dsh-vm-hint' }, t('adminHint')))
+            : null,
+          h('div', { className: 'dsh-vm-block' },
+            h('div', { className: 'dsh-vm-actions' },
+              h(SettingsButton, {
+                variant: 'secondary',
+                busy: busy === 'desktop-test',
+                disabled: busy !== '' || desktop.available !== true,
+                onClick: () => void runDesktopTest(),
+              }, t('testSnapshot'))),
+            desktopResult === null
+              ? null
+              : desktopResult.ok === true
+                ? h('div', { className: 'dsh-vm-result ok' },
+                  h('div', { className: 'dsh-vm-inline' },
+                    h(SettingsBadge, { tone: 'ok' }, t('testOk')),
+                    typeof desktopResult.windows === 'number'
+                      ? h('span', { className: 'dsh-vm-hint' }, `${t('windowsLabel')} ${desktopResult.windows}`)
+                      : null),
+                  desktopResult.window
+                    ? h('div', { className: 'dsh-vm-detail' },
+                      `${t('testWindow')}：${desktopResult.window.title || desktopResult.window.id || ''}`)
+                    : null)
+                : h('div', { className: 'dsh-vm-result error' },
+                  h('div', { className: 'dsh-vm-inline' },
+                    h(SettingsBadge, { tone: 'error' }, t('testFailed')),
+                    typeof desktopResult.windows === 'number'
+                      ? h('span', { className: 'dsh-vm-hint' }, `${t('windowsLabel')} ${desktopResult.windows}`)
+                      : null),
+                  h('pre', { className: 'dsh-vm-pre' }, desktopResult.message ?? t('actionFailed')))))
+      }
+
+      function renderDiagnoseResult() {
+        if (diagnoseResult === null) return null
+        const result = diagnoseResult
+        const pairs = []
+        const addPair = (key, label, value) => {
+          if (value === undefined || value === null || value === '') return
+          pairs.push(h('dt', { key: `${key}-key` }, label), h('dd', { key: `${key}-value` }, value))
+        }
+        if (result.ok === true) {
+          addPair('platform', t('platformLabel'), platformDisplayName(t, result.platform))
+          addPair('type', t('typeLabel'), contentTypeName(t, result.type))
+          addPair('id', t('idLabel'), result.id)
+          addPair('title', t('titleLabel'), result.title)
+          addPair('author', t('authorLabel'), result.author)
+          if (Number(result.duration) > 0) addPair('duration', t('durationLabel'), formatClock(result.duration))
+          addPair('resolved', t('resolvedUrlLabel'), result.resolvedUrl)
+          if (Array.isArray(result.redirects) && result.redirects.length > 0) {
+            addPair('redirects', t('redirectsLabel'), String(result.redirects.length))
+          }
+          if (Number(result.imageCount) > 0) addPair('images', t('imageCountLabel'), String(result.imageCount))
+          addPair('frameable', t('frameableLabel'), result.frameable ? t('yes') : t('no'))
+          addPair('subtitle', t('subtitleAvailableLabel'), result.hasSubtitle ? t('yes') : t('no'))
+        } else {
+          addPair('stage', t('stageLabel'), result.stage)
+          if (result.platform) addPair('platform', t('platformLabel'), platformDisplayName(t, result.platform))
+          if (result.type) addPair('type', t('typeLabel'), contentTypeName(t, result.type))
+          addPair('resolved', t('resolvedUrlLabel'), result.resolvedUrl)
+          if (Array.isArray(result.redirects) && result.redirects.length > 0) {
+            addPair('redirects', t('redirectsLabel'), String(result.redirects.length))
+          }
+        }
+        const notes = Array.isArray(result.notes) ? result.notes.filter((note) => typeof note === 'string' && note !== '') : []
+        return h('div', { className: `dsh-vm-result ${result.ok === true ? 'ok' : 'error'}` },
+          h('div', { className: 'dsh-vm-inline' },
+            h(SettingsBadge, { tone: result.ok === true ? 'ok' : 'error' }, result.ok === true ? t('diagOk') : t('diagFail'))),
+          pairs.length > 0 ? h('dl', { className: 'dsh-vm-kv' }, pairs) : null,
+          result.ok === true
+            ? null
+            : h('div', { className: 'dsh-vm-detail' },
+              h('div', { className: 'dsh-vm-label' }, t('reasonLabel')),
+              h('pre', { className: 'dsh-vm-pre' }, result.message ?? t('actionFailed'))),
+          notes.length > 0
+            ? h('div', { className: 'dsh-vm-detail' },
+              h('div', { className: 'dsh-vm-label' }, t('notesLabel')),
+              notes.map((note, index) => h('div', { key: `${index}:${note}` }, `- ${note}`)))
+            : null)
+      }
+
+      function renderDiagnostics() {
+        return h('div', { className: 'dsh-vm-card' },
+          h('div', { className: 'dsh-vm-card-pad' },
+            h('div', { className: 'dsh-vm-block dsh-vm-block-first' },
+              h('div', { className: 'dsh-vm-label' }, t('diagTitle')),
+              h('p', { className: 'dsh-vm-desc' }, t('diagDesc')),
+              h('textarea', {
+                className: 'dsh-vm-input',
+                rows: 2,
+                placeholder: t('diagPlaceholder'),
+                value: diagnoseUrl,
+                spellCheck: false,
+                'aria-label': t('diagPlaceholder'),
+                onChange: (event) => setDiagnoseUrl(event.target.value),
+              }),
+              h('div', { className: 'dsh-vm-actions' },
+                h(SettingsButton, {
+                  variant: 'secondary',
+                  busy: diagnoseBusy,
+                  disabled: diagnoseBusy || diagnoseUrl.trim() === '',
+                  onClick: () => void runDiagnose(),
+                }, diagnoseBusy ? t('diagRunning') : t('diagRun'))),
+              renderDiagnoseResult())))
+      }
+
+      if (snapshot === null) {
+        return h('div', { className: 'dsh-vm-page' },
+          h('style', null, videoSettingsStyles()),
+          renderHeader(),
+          ...renderBanners(),
+          loading
+            ? h(SettingsSpinner, { label: t('loading') })
+            : h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+              h('div', { className: 'dsh-vm-empty' }, t('loadFailed')),
+              h(SettingsButton, { variant: 'secondary', onClick: () => void load(true) }, t('retry'))))
+      }
+
+      return h('div', { className: 'dsh-vm-page' },
+        h('style', null, videoSettingsStyles()),
+        renderHeader(),
+        ...renderBanners(),
+        h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('accountsTitle'), description: t('accountsDesc') }),
+          h('div', { className: 'dsh-vm-accounts' },
+            renderBilibiliCard(),
+            renderDouyinCard())),
+        h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('viewingTitle'), description: t('viewingDesc') }),
+          renderViewing()),
+        h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('libraryTitle'), description: t('libraryDesc') }),
+          renderLibrary()),
+        h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('desktopTitle'), description: t('desktopDesc') }),
+          renderDesktop(),
+          renderDiagnostics()))
+    }
+
+    return {
+      inject: ['slots', 'sessions', 'conversation', 'inputTriggers', 'locale', 'remote', 'typert'],
+      apply(ctx) {
+        const t = ctx.locale.bind(VIDEO_MODE_LOCALE_NS)
+        ctx.effect(
+          () => ctx.locale.register(VIDEO_MODE_LOCALE_NS, VIDEO_MODE_UI_LOCALES),
+          'video-mode: locale dictionaries',
+        )
+        ctx.effect(() => ctx.inputTriggers.registerSource(source), 'video-mode: video reference codec')
+        ctx.slots.inject('conversation.input.reference.icon', () => ctx.slots.register({
+          name: 'conversation.input.reference.icon',
+          key: VIDEO_REFERENCE_SOURCE,
+        }, VideoReferenceIcon))
+        ctx.effect(() => {
+          const onPaste = event => insertVideoLink(ctx, event)
+          document.addEventListener('paste', onPaste, true)
+          return () => document.removeEventListener('paste', onPaste, true)
+        }, 'video-mode: paste video links')
+
+        let remoteReady
+        try {
+          remoteReady = ctx.remote.$mount({
+            package: VIDEO_MODE_PACKAGE,
+            descriptors: buildRemoteDescriptors(),
+          }).then(
+            () => true,
+            (problem) => {
+              console.error('[video-mode] failed to mount settings RPC', problem)
+              return false
+            },
+          )
+        } catch (problem) {
+          console.error('[video-mode] failed to mount settings RPC', problem)
+          remoteReady = Promise.resolve(false)
+        }
+
+        async function callRemote(method, ...args) {
+          const mounted = await remoteReady
+          if (!mounted) throw new Error(t('hostUnavailable'))
+          const namespace = ctx.get('remote:videoMode') ?? ctx.remote?.videoMode
+          if (namespace === undefined || namespace === null || typeof namespace[method] !== 'function') {
+            throw new Error(t('hostUnavailable'))
+          }
+          const result = await namespace[method](...args)
+          if (result === null || result === undefined || result.ok !== true) {
+            throw new Error(result?.error?.message ?? t('hostUnavailable'))
+          }
+          return result.value
+        }
+
+        const api = {}
+        for (const [method] of VIDEO_MODE_REMOTE_METHODS) {
+          api[method] = (...args) => callRemote(method, ...args)
+        }
+
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: VIDEO_MODE_SETTINGS_ID,
+          locale: VIDEO_MODE_LOCALE_NS,
+        }, VideoSettingsIcon))
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: VIDEO_MODE_SETTINGS_ID,
+          order: 21,
+          label: () => t('nav'),
+          locale: VIDEO_MODE_LOCALE_NS,
+          inject: () => ({ api, t }),
+        }, VideoSettingsSection))
+      },
+      __test: {
+        findVideoLink,
+        describeVideoUrl,
+        douyinShareCaption,
+        insertVideoLink,
+        uiLocales: VIDEO_MODE_UI_LOCALES,
+        remoteDescriptors: buildRemoteDescriptors,
+      },
+    }
+  },
+})

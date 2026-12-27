@@ -1,0 +1,53 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DEFAULT_SETTINGS, normalizeSettings, validateSettingsPatch } from '../settings-store.js'
+
+test('settings normalization keeps only supported values', () => {
+  assert.deepEqual(normalizeSettings({}), { ...DEFAULT_SETTINGS })
+  const normalized = normalizeSettings({
+    framesPerBatch: 16,
+    density: 'fine',
+    transcribeMode: 'always',
+    comments: false,
+    danmaku: true,
+    subtitles: false,
+    desktopEnabled: false,
+    libraryDir: 'relative/path',
+  })
+  assert.equal(normalized.framesPerBatch, 16)
+  assert.equal(normalized.density, 'fine')
+  assert.equal(normalized.transcribeMode, 'always')
+  assert.equal(normalized.comments, false)
+  assert.equal(normalized.danmaku, true)
+  assert.equal(normalized.subtitles, false)
+  assert.equal(normalized.desktopEnabled, false)
+  assert.equal(normalized.libraryDir, DEFAULT_SETTINGS.libraryDir)
+  assert.equal(normalizeSettings({ framesPerBatch: 99 }).framesPerBatch, DEFAULT_SETTINGS.framesPerBatch)
+})
+
+test('settings patches validate known fields and the library path', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-vm-settings-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const accepted = validateSettingsPatch({
+    framesPerBatch: '8',
+    density: 'auto',
+    transcribeMode: 'auto',
+    comments: true,
+    danmaku: false,
+    subtitles: true,
+    desktopEnabled: true,
+    libraryDir: join(base, 'video-library'),
+  })
+  assert.equal(accepted.framesPerBatch, 8)
+  assert.equal(accepted.libraryDir, join(base, 'video-library'))
+
+  assert.throws(() => validateSettingsPatch({ unknown: true }), /未知/u)
+  assert.throws(() => validateSettingsPatch({ framesPerBatch: 7 }), /8、12/u)
+  assert.throws(() => validateSettingsPatch({ density: 'max' }), /auto 或 fine/u)
+  assert.throws(() => validateSettingsPatch({ transcribeMode: 'sometimes' }), /off、auto 或 always/u)
+  assert.throws(() => validateSettingsPatch({ comments: 'yes' }), /布尔值/u)
+  assert.throws(() => validateSettingsPatch(null), /对象/u)
+})

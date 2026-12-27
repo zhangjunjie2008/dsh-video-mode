@@ -1,0 +1,85 @@
+{
+  "name": "dsh-video-mode",
+  "version": "1.9.1",
+  "type": "module",
+  "description": "Video mode for DSH: watch whole Bilibili and Douyin videos, store verifiable tutorial plans, and help carry them out with available tools.",
+  "license": "MIT",
+  "author": "zhangjunjie2008",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhangjunjie2008/dsh-video-mode.git"
+  },
+  "homepage": "https://github.com/zhangjunjie2008/dsh-video-mode#readme",
+  "bugs": {
+    "url": "https://github.com/zhangjunjie2008/dsh-video-mode/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "video",
+    "tutorials",
+    "bilibili",
+    "douyin",
+    "agent"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
+  "main": "anchor.js",
+  "exports": {
+    ".": "./anchor.js",
+    "./tools": "./index.js",
+    "./anchor": "./anchor.js",
+    "./client": "./client.js",
+    "./typert": "./typert.host.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "files": [
+    "index.js",
+    "anchor.js",
+    "accounts.js",
+    "desktop.js",
+    "douyin-login.js",
+    "library-dir.js",
+    "client.js",
+    "settings-store.js",
+    "typert.host.js",
+    "watch-core.js",
+    "vendor/qrcode.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README*.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "docs",
+    "assets",
+    "screenshots.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-gateway",
+        "@deepseek-ai/dsh-typert-registry",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-input-trigger"
+      ]
+    }
+  }
+}

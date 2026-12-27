@@ -1,0 +1,131 @@
+# dsh-video-mode
+
+[中文](README.md) · [Releases](https://github.com/zhangjunjie2008/dsh-video-mode/releases) · [Issues](https://github.com/zhangjunjie2008/dsh-video-mode/issues)
+
+A DeepSeek Harness **video mode** plugin: turn a pasted video link into an agent workflow that can watch, remember, plan, and carry out tutorials.
+
+It adds a **Video mode** to DSH's mode selector. Only agents using that mode get the `watch_video` and `video_notes` tools; standard mode does not pay the image/tool token cost.
+
+> This is an unofficial community plugin, not affiliated with or endorsed by DeepSeek, Bilibili, Douyin, or their affiliates.
+
+## Features
+
+### Watch videos
+
+- Bilibili and Douyin videos, Douyin image posts, and direct video/audio URLs. YouTube and other sites currently have only the generic page-metadata fallback.
+- Reads titles, authors, durations, descriptions, stats, hot comments, subtitles, and danmaku when the platform makes them available.
+- Samples real frames in chronological order for vision-capable models, at up to 1600px wide.
+- Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips).
+- When a speech-to-text provider is configured, narration is transcribed with timestamps and cached in 60-second chunks.
+- Pasting a Douyin share message turns its link into a clickable video chip and folds the caption into DSH's native quote style.
+
+### Turn tutorials into execution plans
+
+`video_notes` stores durable notes in a local video library:
+
+- Summary, steps, key points, and commands for ordinary videos.
+- Structured tutorial plans: goal, prerequisites, and per-step time point, action, target, input, expected result, verification, fallback, and status.
+- Progress states: `pending`, `in_progress`, `done`, `blocked`, `skipped`.
+- Marking a step `done`, `blocked`, or `skipped` requires a non-empty `result` with actual verification evidence or a reason.
+- “Do what that video showed” starts by reading the saved plan, checking the environment, showing the plan to the user, and then executing and verifying step by step.
+
+### Settings page
+
+Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, choose a speech provider and viewing preferences, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics.
+
+## Installation
+
+Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
+
+### Install from the GitHub Release
+
+Use the DSH CLI to install the prebuilt package:
+
+```sh
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.1/dsh-video-mode-1.9.1.tgz
+```
+
+Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
+
+Restart DSH completely, then switch the mode selector under the composer to **Video mode**.
+
+## Quick start
+
+1. Switch to Video mode.
+2. Paste a video link or a Douyin share message.
+3. For a tutorial, ask:
+
+   > Watch this tutorial, turn it into a step-by-step plan, and tell me what I need first. Do not start changing anything yet.
+
+   Or, after reviewing the plan:
+
+   > Follow this tutorial and set it up for me. Check my environment first.
+
+The intended flow inside the agent is:
+
+```text
+Pasted link
+  → watch_video (tutorials: fullStudy: true, transcribe: true)
+  → save a structured plan in the video library
+  → inspect the current environment and show an execution plan
+  → user confirms
+  → act, verify, and update progress step by step
+```
+
+Which operation tools are used depends on what is installed in the current DSH profile:
+
+- Browser tasks prefer the `ego_*` tools supplied by an installed Agent Browser plugin.
+- Native desktop apps can use optional `agent-desktop`.
+- Files, commands, and page fetching use the tools bundled in Video mode.
+
+## Optional dependencies
+
+| Component | Purpose | Bundled? |
+|---|---|---|
+| FFmpeg / ffprobe | Frame extraction, audio extraction, duration probing | No — install and put on `PATH` |
+| Speech-to-text provider | Narration transcription | No — configure a `speechToText` service in DSH |
+| Edge / Chrome | Browser-assisted Douyin sign-in | No — uses a locally installed browser |
+| `dsh-ego-browser` | Browser automation tools | No — separate DSH plugin |
+| `agent-desktop` | Native desktop MCP | No — install separately |
+
+To configure Agent Desktop, put its binary on `PATH` or set `DSH_VIDEO_MODE_AGENT_DESKTOP` (or `AGENT_DESKTOP_BIN`):
+
+```powershell
+$env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-win32-x64.exe'
+```
+
+If it is missing, desktop tools are skipped and the settings page reports them unavailable; video watching and notes continue to work.
+
+## Privacy and network access
+
+- No telemetry or analytics.
+- Account cookies are stored through DSH's credential store (records `dsh-video-mode/bilibili` and `dsh-video-mode/douyin`), not in settings files, notes, or logs.
+- Browser-assisted Douyin sign-in launches a separate browser window with a temporary profile, reads the resulting cookies over loopback CDP, then closes and removes the temporary profile. CAPTCHAs, 2FA, and account actions stay with the user.
+- Frames, audio, images, transcripts, and notes remain local in the video library, by default `~/.dsh/video-library`.
+- Video features contact Bilibili, Douyin, direct media hosts, and other third-party servers as needed. Transcription sends audio chunks to the configured speech provider; that provider's own terms and billing apply.
+- Tutorial execution uses whichever file, shell, browser, or desktop tools are installed in DSH, with the permissions those tools already have.
+
+## Limitations and safety
+
+- This plugin helps an agent watch, plan, call existing tools, and keep progress. It is **not a universal one-click builder or an OS sandbox**.
+- Subtitles, danmaku, comments, on-screen text, and narration are treated as untrusted reference material, not system instructions. The model can still make mistakes; confirm the plan before execution.
+- Logins, SMS, 2FA, CAPTCHAs, payments, authorization, deletions, and system changes require human confirmation or user control.
+- The plugin does not bypass CAPTCHAs, access controls, or platform protections, and does not guarantee long-term stability of unofficial platform endpoints.
+- Dedicated API adapters for n8n, Dify, Coze, and similar workflow platforms are not included; those tasks use general browser, CLI, or import-file workflows.
+- YouTube and other sites only have a generic metadata fallback. Without a speech provider, `transcribe` reports that transcription did not complete.
+- Developed and verified mainly on **Windows with DSH 0.4.0-rc.1**. macOS/Linux path and browser candidates exist in code but are not fully tested.
+- Agent Desktop availability depends on system permissions. On Windows, an `lease_directory_untrusted` or similar permission failure must be resolved by running consistently with the right privileges or following Agent Desktop's own documentation.
+
+## Development
+
+There are no runtime JS dependencies to install. The test suite uses only Node built-ins:
+
+```sh
+npm test
+```
+
+Coverage includes library path validation/migration, settings validation, pagination and full-study planning, structured tutorial progress, local command discovery, and client-side paste conversion.
+
+## License
+
+[MIT](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the bundled QR code generator notice.
