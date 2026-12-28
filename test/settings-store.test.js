@@ -11,6 +11,8 @@ test('settings normalization keeps only supported values', () => {
     framesPerBatch: 16,
     density: 'fine',
     parseLevel: 'dense',
+    inputPricePerMillion: 2.5,
+    speechPricePerMinute: 0.12,
     transcribeMode: 'always',
     comments: false,
     danmaku: true,
@@ -21,6 +23,8 @@ test('settings normalization keeps only supported values', () => {
   assert.equal(normalized.framesPerBatch, 16)
   assert.equal(normalized.density, 'fine')
   assert.equal(normalized.parseLevel, 'dense')
+  assert.equal(normalized.inputPricePerMillion, 2.5)
+  assert.equal(normalized.speechPricePerMinute, 0.12)
   assert.equal(normalized.transcribeMode, 'always')
   assert.equal(normalized.comments, false)
   assert.equal(normalized.danmaku, true)
@@ -29,6 +33,10 @@ test('settings normalization keeps only supported values', () => {
   assert.equal(normalized.libraryDir, DEFAULT_SETTINGS.libraryDir)
   assert.equal(normalizeSettings({ framesPerBatch: 99 }).framesPerBatch, DEFAULT_SETTINGS.framesPerBatch)
   assert.equal(normalizeSettings({ parseLevel: 'ultra' }).parseLevel, 'auto')
+  assert.equal(normalizeSettings({ inputPricePerMillion: -1 }).inputPricePerMillion, null)
+  assert.equal(normalizeSettings({ speechPricePerMinute: 'abc' }).speechPricePerMinute, null)
+  assert.equal(DEFAULT_SETTINGS.inputPricePerMillion, null)
+  assert.equal(DEFAULT_SETTINGS.speechPricePerMinute, null)
   assert.equal(DEFAULT_SETTINGS.parseLevel, 'auto')
 })
 
@@ -39,6 +47,8 @@ test('settings patches validate known fields and the library path', async (t) =>
     framesPerBatch: '8',
     density: 'auto',
     parseLevel: 'standard',
+    inputPricePerMillion: 2,
+    speechPricePerMinute: 0,
     transcribeMode: 'auto',
     comments: true,
     danmaku: false,
@@ -49,6 +59,11 @@ test('settings patches validate known fields and the library path', async (t) =>
   assert.equal(accepted.framesPerBatch, 8)
   assert.equal(accepted.libraryDir, join(base, 'video-library'))
   assert.equal(accepted.parseLevel, 'standard')
+  assert.equal(accepted.inputPricePerMillion, 2)
+  assert.equal(accepted.speechPricePerMinute, 0)
+  assert.equal(validateSettingsPatch({ inputPricePerMillion: null }).inputPricePerMillion, null)
+  assert.throws(() => validateSettingsPatch({ inputPricePerMillion: -2 }), /非负数字/u)
+  assert.throws(() => validateSettingsPatch({ speechPricePerMinute: 'abc' }), /非负数字/u)
 
   assert.throws(() => validateSettingsPatch({ unknown: true }), /未知/u)
   assert.throws(() => validateSettingsPatch({ framesPerBatch: 7 }), /8、12/u)

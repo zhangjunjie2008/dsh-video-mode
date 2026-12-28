@@ -17,8 +17,9 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 - Samples real frames in chronological order for vision-capable models, at up to 1600px wide.
 - Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips).
 - Probe before spending: `watch_video({url, probeOnly: true})` reads only basic info, media type, duration, and a consumption estimate (full-study frames, pagination batches, and transcription audio minutes). It does not extract frames, download images, transcribe, return descriptions/comments/subtitles, or write to the video library. Parse only after the user confirms.
+- Cost estimate: after filling in the current model's input price (CNY per million tokens) and the speech transcription price (CNY per minute) under Settings → Video mode → Cost estimate, probes include estimated tokens and amounts for the Standard, paginated, Dense, and Efficient plans plus the optional speech cost. With no prices set, only token estimates are shown. Amounts are estimates only and exclude model replies and repeated context in later turns; the provider's bill is authoritative.
 - Long videos are not rejected: videos over 60 minutes, or with an unknown duration, return only the probe estimate until the user explicitly agrees. After agreement, pass `acceptLongVideo: true` to parse. A single `fullStudy` call still covers the timeline with roughly 90–120 frames; use pagination or segments for finer coverage, which costs more calls.
-- The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames); **Dense** parses in high-density segments, about 300 frames at most 20 per call, continuing until the whole video is covered, at a noticeably higher cost; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles/transcript carry the content), text-first when subtitles or narration exist, and OCR of on-screen text when an OCR engine is installed; re-view details in high resolution on demand. The choice is saved as the default for every `watch_video` call.
+- The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames); **Dense** parses in high-density segments, about 300 frames at most 20 per call, continuing until the whole video is covered, at a noticeably higher cost; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles or explicitly enabled transcription carry the content), text-first when subtitles or enabled transcription exist, and OCR of on-screen text when an OCR engine is installed; re-view details in high resolution on demand. The choice is saved as the default for every `watch_video` call.
 - When a speech-to-text provider is configured, narration is transcribed with timestamps and cached in 60-second chunks.
 - Pasting a Douyin share message turns its link into a clickable video chip and folds the caption into DSH's native quote style.
 
@@ -46,7 +47,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.12.0/dsh-video-mode-1.12.0.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.13.1/dsh-video-mode-1.13.1.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -135,7 +136,7 @@ There are no runtime JS dependencies to install. The test suite uses only Node b
 npm test
 ```
 
-Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, duration probing and long-video confirmation, structured tutorial progress, local command discovery, and client-side paste conversion and the parse-level menu.
+Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates, duration probing and long-video confirmation, structured tutorial progress, local command discovery, and client-side paste conversion and the parse-level menu.
 
 ## License
 

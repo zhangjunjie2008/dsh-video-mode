@@ -21,7 +21,7 @@ import { agentDesktopStatus, probeAgentDesktop } from './desktop.js'
 import { DouyinBrowserLogin } from './douyin-login.js'
 import { migrateLibraryData, normalizeLibraryDir, prepareLibraryDirectory } from './library-dir.js'
 import { SETTINGS_FILE, VideoSettingsStore, validateSettingsPatch } from './settings-store.js'
-import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.12.0'
+import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.13.1'
 
 export const inject = ['credentials']
 

@@ -16,6 +16,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   density: 'auto',
   parseLevel: 'auto',
   transcribeMode: 'auto',
+  inputPricePerMillion: null,
+  speechPricePerMinute: null,
   comments: true,
   danmaku: false,
   subtitles: true,
@@ -29,6 +31,13 @@ const DENSITY_CHOICES = new Set(['auto', 'fine'])
 export const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense', 'efficient'])
 const TRANSCRIBE_CHOICES = new Set(['off', 'auto', 'always'])
 const BOOLEAN_FIELDS = ['comments', 'danmaku', 'subtitles', 'desktopEnabled']
+const PRICE_FIELDS = ['inputPricePerMillion', 'speechPricePerMinute']
+
+function normalizePrice(value) {
+  if (value === null || value === undefined || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : null
+}
 
 export function normalizeSettings(value) {
   const source = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -47,6 +56,7 @@ export function normalizeSettings(value) {
   for (const field of BOOLEAN_FIELDS) {
     if (typeof source[field] === 'boolean') settings[field] = source[field]
   }
+  for (const field of PRICE_FIELDS) settings[field] = normalizePrice(source[field])
   return settings
 }
 
@@ -72,6 +82,12 @@ export function validateSettingsPatch(patch) {
       accepted[key] = value
     } else if (key === 'libraryDir') {
       accepted[key] = normalizeLibraryDir(value)
+    } else if (key === 'inputPricePerMillion' || key === 'speechPricePerMinute') {
+      const number = value === null || value === '' ? null : Number(value)
+      if (number !== null && (!Number.isFinite(number) || number < 0)) {
+        throw new Error(`${key === 'inputPricePerMillion' ? '模型输入单价' : '语音转写单价'}必须是非负数字，或留空`)
+      }
+      accepted[key] = number
     } else if (typeof value !== 'boolean') {
       throw new Error(`${key} 必须是布尔值`)
     } else {

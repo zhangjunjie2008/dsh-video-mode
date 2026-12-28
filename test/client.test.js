@@ -12,6 +12,7 @@ globalThis.window = {
 }
 await import(`${pathToFileURL(join(import.meta.dirname, '..', 'client.js')).href}?test=client`)
 const plugin = globalThis.__videoModeDefinition.factory((name) => {
+  if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return { Menu: () => null }
   if (name !== 'react') throw new Error(`unexpected module: ${name}`)
   return {
     createElement: () => null,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.1 — 2026-12-28
+
+- Added money estimates to the read-only probe. Fill in Settings → Video mode → Cost estimate with the current model's input price (CNY per million tokens) and the speech transcription price (CNY per minute), and `probe.cost` reports estimated tokens and costs for the Standard, paginated, Dense, and Efficient plans plus optional transcription cost. With no prices set, tokens are still shown and money fields stay null.
+- Image token estimates follow DeepSeek vision accounting at the real video dimensions when known (16:9 fallback), with about 200 text tokens per narration minute and a small per-call overhead. Amounts exclude model replies, note generation, and repeated context in later turns; the provider bill is authoritative.
+- Fixed the composer **Parse level** menu by switching it to DSH's host `Menu` primitive (same theme colors, portal positioning above the trigger, keyboard and focus behavior as the built-in mode picker). The previous hand-rolled popup could be positioned over the conversation or clipped, with mismatched colors.
+- The probe's transcript channel now counts only when transcription is actually requested (`transcribe: true` or transcribe mode “always”); “automatic fallback” no longer causes Efficient mode to reserve transcript anchors it would never receive.
+
 ## 1.12.0 — 2026-12-28
 
 - Added an **Efficient** parse level (composer menu + `efficientStudy`): the lowest-token way to read a video. It extracts cheap 640px overview candidates and keeps only frames that actually change (8×8 gray fingerprint dedup), so frame count follows visual change rather than duration — up to ~40 distinct frames, or ~16 anchors when a text channel carries the content.

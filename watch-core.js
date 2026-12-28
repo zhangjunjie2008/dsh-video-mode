@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { DEFAULT_LIBRARY_ROOT } from './library-dir.js'
+import { estimateProbeCost, formatYuan } from './cost-estimate.js'
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -795,6 +796,8 @@ async function loadBilibili(target, options, signal, notes) {
     author: view.owner?.name ?? '',
     authorId: view.owner?.mid !== undefined ? String(view.owner.mid) : '',
     duration,
+    frameWidth: Number(view.dimension?.width ?? 0) || 0,
+    frameHeight: Number(view.dimension?.height ?? 0) || 0,
     publishedAt: fmtDate(view.pubdate),
     description: truncate(view.desc ?? '', MAX_DESCRIPTION),
     tags: [view.tname, ...(view.tags ?? []).map((tag) => tag.tag_name)].filter(Boolean),
@@ -1025,6 +1028,8 @@ function buildDouyinInfo(item, target, notes) {
     author: item.author?.nickname ?? '',
     authorId: item.author?.unique_id ?? '',
     duration: hasImages ? 0 : Number(video.duration ?? 0) / 1000,
+    frameWidth: hasImages ? 0 : Number(video.width ?? 0) || 0,
+    frameHeight: hasImages ? 0 : Number(video.height ?? 0) || 0,
     publishedAt: fmtDate(item.create_time),
     description: truncate(item.desc ?? '', MAX_DESCRIPTION),
     tags: (item.text_extra ?? [])
@@ -1855,7 +1860,7 @@ export function buildVideoProbe(input, info) {
     probe.speechAvailable = speechAvailable
     probe.channel = hasSubtitle
       ? 'subtitle'
-      : speechAvailable && (earlyTranscribe === 'always' || earlyTranscribe === 'auto')
+      : speechAvailable && earlyTranscribe === 'always'
         ? 'transcript'
         : 'visual'
   }
@@ -1887,6 +1892,15 @@ export function buildVideoProbe(input, info) {
     probe.efficientMaxFrames = probe.channel !== 'visual' ? EFFICIENT_TEXT_ANCHORS : EFFICIENT_MAX_FRAMES
   } else if (kind === 'audio' && duration > 0) {
     probe.audioMinutes = Number((duration / 60).toFixed(1))
+  }
+  if (media) {
+    const cost = estimateProbeCost(probe, {
+      frameWidth: Number(info.frameWidth ?? 0),
+      frameHeight: Number(info.frameHeight ?? 0),
+      inputPricePerMillion: input.pricing?.inputPricePerMillion,
+      speechPricePerMinute: input.pricing?.speechPricePerMinute,
+    })
+    if (cost !== undefined) probe.cost = cost
   }
   return probe
 }
@@ -2264,9 +2278,56 @@ export function renderValue(info) {
     } else {
       lines.push('没有探测到可用的视频时长；开始解析前需要用户确认。')
     }
+    if (probe.cost !== undefined) {
+      const cost = probe.cost
+      const inputLabel =
+        cost.inputPricePerMillion === null
+          ? '未设置模型输入单价'
+          : `模型输入单价 ¥${cost.inputPricePerMillion}/百万 token`
+      const speechLabel =
+        cost.speechPricePerMinute === null
+          ? '未设置语音转写单价'
+          : `语音转写单价 ¥${cost.speechPricePerMinute}/分钟`
+      const tokenText = (value) => (Number(value) > 0 ? fmtNum(value) : '0')
+      lines.push('', `费用估算（参考；${inputLabel}；${speechLabel}）：`)
+      if (cost.configured !== true) {
+        lines.push('尚未填写单价，下面只给出预计 token；到「设置 → 视频模式 → 费用估算」填写单价后会显示预计金额。')
+      }
+      if (cost.plans !== undefined) {
+        const rows = [
+          ['standard', '标准方案'],
+          ['dense', '精细方案'],
+          ['efficient', '高效方案'],
+          ['paged', '普通分页'],
+        ]
+        for (const [key, label] of rows) {
+          const plan = cost.plans[key]
+          if (plan === undefined) continue
+          let line =
+            `- ${label}：约 ${tokenText(plan.totalTokens)} token` +
+            `（画面约 ${tokenText(plan.imageTokens)} + 文字约 ${tokenText(plan.textTokens)}）`
+          if (plan.modelCost !== null) line += ` ≈ ${formatYuan(plan.modelCost)}`
+          if (plan.calls > 1) line += `；${plan.calls} 次调用，按每次只携带本批画面估算`
+          lines.push(line)
+        }
+      }
+      if (cost.speech !== undefined) {
+        lines.push(
+          `- 语音转写另计：约 ${cost.speech.minutes} 分钟` +
+            (cost.speech.cost === null ? '（未设置单价）' : ` ≈ ${formatYuan(cost.speech.cost)}`) +
+            '（仅在开启转写时收取）',
+        )
+      }
+      lines.push(
+        `说明：按 ${cost.assumptions.aspect} 画面估算（1600px 约 ${cost.assumptions.fullFrameTokens} token/张，` +
+          `640px 约 ${cost.assumptions.overviewFrameTokens} token/张；旁白文字约 ` +
+          `${cost.assumptions.textTokensPerAudioMinute} token/分钟、每次调用另有少量文本开销）。` +
+          '金额仅含解析调用的输入 token，不含模型后续回复、笔记生成，也不含多轮上下文中重复携带画面的费用；实际以所用模型和平台账单为准。',
+      )
+    }
     if (probe.requiresConfirmation) {
       lines.push(
-        '尚未得到用户对长视频消耗的同意，不能开始解析。请把时长、预计帧数和可能的转写音频分钟数告诉用户；' +
+        '尚未得到用户对长视频消耗的同意，不能开始解析。请把时长、预计帧数、可能的转写音频分钟数和预计费用告诉用户；' +
           '用户明确同意后，再调用 watch_video 并传 acceptLongVideo=true。',
       )
     } else if (probe.kind === 'video' || probe.kind === 'audio' || probe.kind === 'note' || probe.kind === 'image') {
@@ -2339,7 +2400,7 @@ export function renderValue(info) {
     lines.push(
       '',
       '本次只是探测，没有观看视频画面，也没有读取旁白或图片内容；不要据此总结视频内容。' +
-        '只向用户说明时长、预计画面数量和可能的转写消耗，等待用户决定下一步。',
+      '只向用户说明时长、预计画面数量、可能的转写消耗和费用估算（如有填写单价），等待用户决定下一步。',
     )
   } else if (type === 'note') {
     lines.push(
@@ -2443,7 +2504,7 @@ export async function watchVideo(
       minimizeProbeInfo(info)
       if (probeOnly) {
         info.notes.push(
-          '这是只探测调用：已读取类型、时长和预计消耗，没有抽帧、转写、下载图片或写入视频库。把时长、预计帧数和可能的转写音频分钟数告诉用户，由用户决定是否正式解析。',
+          '这是只探测调用：已读取类型、时长和预计消耗，没有抽帧、转写、下载图片或写入视频库。把时长、预计帧数、可能的转写音频分钟数和预计费用（如有填写单价）告诉用户，由用户决定是否正式解析。',
         )
       }
       if (info.probe.requiresConfirmation) {
@@ -2489,7 +2550,7 @@ export async function watchVideo(
     const textChannel =
       typeof info.subtitle === 'string' && info.subtitle !== ''
         ? 'subtitle'
-        : speech !== undefined && (earlyTranscribe === 'always' || earlyTranscribe === 'auto')
+        : speech !== undefined && earlyTranscribe === 'always'
           ? 'transcript'
           : 'visual'
     if (study && !(Number(info.duration) > 0)) {

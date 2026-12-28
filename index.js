@@ -14,7 +14,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.12.0'
+} from './watch-core.js?v=1.13.1'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-store.js'
 import { PARSE_LEVELS } from './settings-store.js'
 
@@ -124,6 +124,66 @@ const SPEECH_SCHEMA = {
   required: ['requested', 'transcribed'],
 }
 
+const NULLABLE_NUMBER_SCHEMA = { oneOf: [{ type: 'number' }, { type: 'null' }] }
+
+const PLAN_COST_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    frames: { type: 'integer' },
+    calls: { type: 'integer' },
+    imageTokens: { type: 'integer' },
+    textTokens: { type: 'integer' },
+    totalTokens: { type: 'integer' },
+    modelCost: NULLABLE_NUMBER_SCHEMA,
+  },
+  required: ['frames', 'calls', 'imageTokens', 'textTokens', 'totalTokens', 'modelCost'],
+}
+
+const PROBE_COST_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    currency: { type: 'string' },
+    configured: { type: 'boolean' },
+    inputPricePerMillion: NULLABLE_NUMBER_SCHEMA,
+    speechPricePerMinute: NULLABLE_NUMBER_SCHEMA,
+    assumptions: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        aspect: { type: 'string' },
+        fullFrameTokens: { type: 'integer' },
+        overviewFrameTokens: { type: 'integer' },
+        textTokensPerAudioMinute: { type: 'integer' },
+        overheadTokensPerCall: { type: 'integer' },
+      },
+      required: ['aspect', 'fullFrameTokens', 'overviewFrameTokens', 'textTokensPerAudioMinute', 'overheadTokensPerCall'],
+    },
+    plans: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        standard: PLAN_COST_SCHEMA,
+        dense: PLAN_COST_SCHEMA,
+        efficient: PLAN_COST_SCHEMA,
+        paged: PLAN_COST_SCHEMA,
+      },
+    },
+    speech: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        minutes: { type: 'number' },
+        pricePerMinute: NULLABLE_NUMBER_SCHEMA,
+        cost: NULLABLE_NUMBER_SCHEMA,
+      },
+      required: ['minutes', 'pricePerMinute', 'cost'],
+    },
+  },
+  required: ['currency', 'configured', 'inputPricePerMillion', 'speechPricePerMinute', 'assumptions'],
+}
+
 const PROBE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -151,6 +211,7 @@ const PROBE_SCHEMA = {
     efficientOverviewWidth: { type: 'integer' },
     efficientMaxCandidates: { type: 'integer' },
     efficientMaxFrames: { type: 'integer' },
+    cost: PROBE_COST_SCHEMA,
   },
   required: ['kind', 'durationSeconds', 'durationLabel', 'longVideo', 'requiresConfirmation'],
 }
@@ -278,12 +339,12 @@ const WATCH_PARAMETERS = {
     efficientStudy: {
       type: 'boolean',
       description:
-        '省 token 的高效解析（高效等级）：先用低分辨率（640px）候选帧按画面变化去重，只保留真正不同的画面（最多约 40 帧；有字幕/转写时只留约 16 张锚点），帧数正比于画面变化而非时长。有字幕或旁白转写时以文本为主。若本机有 OCR 引擎还会把画面文字抽成文本。一次调用覆盖 start~end；要看清某个时刻的细节，用 start/end 定位该段并以标准/自动等级重看（回到 1600px 高清）。纯连续快变画面省不了一个量级，结果会如实说明。超过 60 分钟或无法确定时长时同样需要 acceptLongVideo:true。',
+        '省 token 的高效解析（高效等级）：先用低分辨率（640px）候选帧按画面变化去重，只保留真正不同的画面（最多约 40 帧；有字幕或已开启旁白转写时只留约 16 张锚点），帧数正比于画面变化而非时长。有字幕或已开启旁白转写时以文本为主。若本机有 OCR 引擎还会把画面文字抽成文本。一次调用覆盖 start~end；要看清某个时刻的细节，用 start/end 定位该段并以标准/自动等级重看（回到 1600px 高清）。纯连续快变画面省不了一个量级，结果会如实说明。超过 60 分钟或无法确定时长时同样需要 acceptLongVideo:true。',
     },
     probeOnly: {
       type: 'boolean',
       description:
-        '只探测：读取基本信息、视频类型和时长，估算完整学习/分页解析的预计帧数及转写音频时长。不会抽帧、下载图文、转写、返回简介/评论/字幕或写入视频库。适合先让用户知道要消耗多少额度再决定是否解析，尤其是长视频。',
+        '只探测：读取基本信息、视频类型和时长，估算完整学习/分页解析的预计帧数及转写音频时长。若用户已在“设置 → 视频模式 → 费用估算”填写模型输入单价和/或语音转写单价，探测结果还会给出各方案的预计 token 与预计费用（参考；未填写单价时无法估算金额）。不会抽帧、下载图文、转写、返回简介/评论/字幕或写入视频库。适合先让用户知道要消耗多少额度再决定是否解析，尤其是长视频。',
     },
     acceptLongVideo: {
       type: 'boolean',
@@ -295,8 +356,8 @@ const WATCH_PARAMETERS = {
 }
 
 const WATCH_DESCRIPTION = [
-  '打开并“看”一个视频或抖音图文笔记：读取标题、作者、时长、简介、播放数据、热门评论与字幕；视频按时间抽帧返回真实画面，图文笔记按原帖顺序返回图片。只想先知道时长和预计消耗时传 probeOnly:true：只返回基本信息、类型、时长与估算，不抽帧、不转写、不下载图片、不返回简介/评论/字幕、不写入视频库。',
-  '先问用户再解析：用户只给了链接、没有明确要求解析时，先用 probeOnly:true 探测，把时长、预计帧数和可能的转写音频分钟数告诉用户，由用户决定是否解析；不要擅自消耗。',
+  '打开并“看”一个视频或抖音图文笔记：读取标题、作者、时长、简介、播放数据、热门评论与字幕；视频按时间抽帧返回真实画面，图文笔记按原帖顺序返回图片。只想先知道时长和预计消耗时传 probeOnly:true：只返回基本信息、类型、时长与估算，不抽帧、不转写、不下载图片、不返回简介/评论/字幕、不写入视频库。探测结果里的 cost（若存在）包含各方案的预计 token 与预计费用：金额依赖用户在视频模式设置里填写的单价，仅供参考，实际以平台账单为准。',
+  '先问用户再解析：用户只给了链接、没有明确要求解析时，先用 probeOnly:true 探测，把时长、预计帧数、可能的转写音频分钟数和预计费用（如有）告诉用户，由用户决定是否解析；不要擅自消耗。',
   '结果里的 type 会标明 video / note / audio / page 等类型；抖音图文笔记不要按视频抽帧或总结时间轴，直接阅读返回的图片。',
   '教程、讲解、操作演示类：用户确认完整解析后传 fullStudy=true（建议同时 transcribe=true），一次调用会从 start 覆盖到片尾，并返回最多约 90~120 张按时间排序的画面（短片会更少）；不再依赖逐批续看。开启 fullStudy 后忽略 end、frames、maxFrames，调用会更慢且更耗图片 token。',
   '超过 60 分钟或无法确定时长的视频不是不能解析：未得到用户明确同意时只返回探测结果；用户同意后再传 acceptLongVideo=true。单次 fullStudy 仍按约 90~120 帧覆盖时间轴；更细的覆盖可用分页或分段，并会再增加消耗。',
@@ -829,6 +890,10 @@ export function apply(ctx, config = {}) {
           fullStudy,
           efficientStudy,
           parseLevel,
+          pricing: {
+            inputPricePerMillion: settings.inputPricePerMillion,
+            speechPricePerMinute: settings.speechPricePerMinute,
+          },
           comments: args.comments !== undefined ? args.comments : settings.comments,
           danmaku: args.danmaku !== undefined ? args.danmaku : settings.danmaku,
           transcribeMode,

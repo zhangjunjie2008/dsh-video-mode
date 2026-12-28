@@ -4,6 +4,12 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useEffect, useRef, useState } = React
+    let HostMenu
+    try {
+      HostMenu = require('@deepseek-ai/dsh-client-ui-primitives/client').Menu
+    } catch (error) {
+      console.warn('[video-mode] host Menu primitive is unavailable; the parse-level control will use a fallback select', error)
+    }
 
     const VIDEO_REFERENCE_SOURCE = 'video-link'
     const VIDEO_MODE_PACKAGE = 'dsh-video-mode'
@@ -405,6 +411,9 @@ window.__ModuleLoader__.load({
         .dsh-vm-select:disabled{cursor:default;opacity:.55;}
         .dsh-vm-input{box-sizing:border-box;width:100%;min-height:34px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;outline:none;resize:vertical;}
         .dsh-vm-input::placeholder{color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-price{display:inline-flex;align-items:center;gap:6px;}
+        .dsh-vm-price-input{width:104px;min-height:30px;padding:4px 8px;text-align:right;}
+        .dsh-vm-price-unit{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;}
         .dsh-vm-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:999px;background:var(--dsw-alias-border-l3);cursor:pointer;transition:background .15s;}
         .dsh-vm-switch[aria-checked="true"]{background:var(--dsw-alias-button-primary-fill);}
         .dsh-vm-switch:disabled{cursor:default;opacity:.5;}
@@ -540,6 +549,64 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dsh-vm-row-control' }, children))
     }
 
+    /**
+     * A local text field for a nullable non-negative price. It commits on blur
+     * or Enter so each keystroke does not save (and redraw) the settings page.
+     */
+    function SettingsPriceInput({ value, onCommit, disabled = false, label, unit, placeholder }) {
+      const shown = value === null || value === undefined ? '' : String(value)
+      const [text, setText] = useState(shown)
+      const [invalid, setInvalid] = useState(false)
+      useEffect(() => {
+        setText(shown)
+        setInvalid(false)
+      }, [shown])
+
+      const commit = () => {
+        const trimmed = text.trim().replace(',', '.')
+        if (trimmed === '') {
+          setInvalid(false)
+          if (value !== null && value !== undefined) onCommit(null)
+          return
+        }
+        const number = Number(trimmed)
+        if (!Number.isFinite(number) || number < 0) {
+          setInvalid(true)
+          return
+        }
+        setInvalid(false)
+        const rounded = Math.round(number * 10000) / 10000
+        if (value !== null && value !== undefined && Math.abs(Number(value) - rounded) < 1e-9) return
+        onCommit(rounded)
+      }
+
+      return h('div', { className: 'dsh-vm-price' },
+        h('span', { className: 'dsh-vm-price-unit', 'aria-hidden': true }, '¥'),
+        h('input', {
+          type: 'text',
+          inputMode: 'decimal',
+          className: 'dsh-vm-input dsh-vm-price-input',
+          value: text,
+          placeholder,
+          disabled,
+          'aria-label': label,
+          'aria-invalid': invalid ? 'true' : undefined,
+          style: invalid ? { borderColor: 'var(--dsw-alias-state-error-primary)' } : undefined,
+          onChange: (event) => {
+            setText(event.target.value)
+            if (invalid) setInvalid(false)
+          },
+          onBlur: commit,
+          onKeyDown: (event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              event.currentTarget.blur()
+            }
+          },
+        }),
+        h('span', { className: 'dsh-vm-price-unit' }, unit))
+    }
+
     function SettingsSectionHead({ title, description }) {
       return h('div', { className: 'dsh-vm-section-head' },
         h('h3', null, title),
@@ -627,6 +694,16 @@ window.__ModuleLoader__.load({
       parseLevelEfficientDesc: '最省 token：低分辨率按画面变化去重，有字幕/转写时以文本为主；细节再按需高清重看。',
       parseLevelSeatHint: '选择视频解析等级',
       parseLevelChanged: '解析等级已切换',
+      priceTitle: '费用估算',
+      priceDesc: '填写当前模型和语音服务的单价后，watch_video 的时长/消耗探测会直接显示预计金额。单价只保存在本机，用于估算；不会读取账户余额或平台账单。',
+      priceInput: '模型输入单价',
+      priceInputDesc: '当前模型每百万输入 token 的价格（包含图片视觉 token）。留空表示暂不估算模型费用；填 0 表示免费。',
+      priceInputUnit: '元 / 百万 token',
+      priceSpeech: '语音转写单价',
+      priceSpeechDesc: '所配置语音识别服务每转写 1 分钟音频的价格。留空表示暂不估算转写费用；填 0 表示免费。',
+      priceSpeechUnit: '元 / 分钟',
+      priceUnset: '未设置',
+      priceHint: '金额只是参考估算：画面按 DeepSeek 视觉 token 规则、旁白文字约 200 token/分钟、每次调用另有少量文本开销计算；不含模型后续回复和多轮上下文重发，实际以所用模型和平台账单为准。',
       transcribe: '旁白转写',
       transcribeDesc: '使用视频模式设置里已配置的语音识别服务，可能按音频时长计费；已转写片段会缓存。',
       transcribeOff: '关闭',
@@ -810,6 +887,16 @@ window.__ModuleLoader__.load({
       parseLevelEfficientDesc: 'Lowest token use: low-res frames deduplicated by visual change, text-first when subtitles/transcript exist; re-view details in high res on demand.',
       parseLevelSeatHint: 'Choose the video parse level',
       parseLevelChanged: 'Parse level updated',
+      priceTitle: 'Cost estimate',
+      priceDesc: 'Set your model and speech-service rates and watch_video probes show an estimated amount. Rates stay local and are used only for estimates; the plugin never reads balances or platform bills.',
+      priceInput: 'Model input price',
+      priceInputDesc: 'Price per million input tokens for the current model (including image vision tokens). Leave empty to skip model-cost estimates; enter 0 for free.',
+      priceInputUnit: 'CNY / million tokens',
+      priceSpeech: 'Speech transcription price',
+      priceSpeechDesc: 'Price per minute of audio transcribed by the configured speech service. Leave empty to skip transcription-cost estimates; enter 0 for free.',
+      priceSpeechUnit: 'CNY / minute',
+      priceUnset: 'Not set',
+      priceHint: 'Estimates only: images follow DeepSeek vision token accounting, narration text assumes about 200 tokens per minute, and each call adds a small text overhead. Model replies, note generation, and repeated context in later turns are excluded; your provider bill is authoritative.',
       transcribe: 'Narration transcription',
       transcribeDesc: 'Uses the speech recognition service configured in video mode. That service may bill by audio duration; transcribed chunks are cached.',
       transcribeOff: 'Off',
@@ -1785,6 +1872,30 @@ window.__ModuleLoader__.load({
             })))
       }
 
+      function renderPricing() {
+        const settings = snapshot.settings
+        return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+          h(SettingsInfoRow, { label: t('priceInput'), description: t('priceInputDesc') },
+            h(SettingsPriceInput, {
+              value: settings.inputPricePerMillion,
+              disabled: saving,
+              label: t('priceInput'),
+              placeholder: t('priceUnset'),
+              unit: t('priceInputUnit'),
+              onCommit: (value) => void savePatch({ inputPricePerMillion: value }),
+            })),
+          h(SettingsInfoRow, { label: t('priceSpeech'), description: t('priceSpeechDesc') },
+            h(SettingsPriceInput, {
+              value: settings.speechPricePerMinute,
+              disabled: saving,
+              label: t('priceSpeech'),
+              placeholder: t('priceUnset'),
+              unit: t('priceSpeechUnit'),
+              onCommit: (value) => void savePatch({ speechPricePerMinute: value }),
+            })),
+          h('p', { className: 'dsh-vm-hint' }, t('priceHint')))
+      }
+
       function renderLibrary() {
         const library = snapshot.library
         const videos = library.videos ?? []
@@ -2039,6 +2150,9 @@ window.__ModuleLoader__.load({
           h(SettingsSectionHead, { title: t('viewingTitle'), description: t('viewingDesc') }),
           renderViewing()),
         h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('priceTitle'), description: t('priceDesc') }),
+          renderPricing()),
+        h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('libraryTitle'), description: t('libraryDesc') }),
           renderLibrary()),
         h('section', { className: 'dsh-vm-section' },
@@ -2070,15 +2184,10 @@ window.__ModuleLoader__.load({
         .dsh-vm-parse-seat svg{flex:none;}
         .dsh-vm-parse-chevron{color:var(--dsw-alias-label-caption);}
         @container (max-width:620px){.dsh-vm-parse-seat-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}}
-        .dsh-vm-parse-menu{z-index:1;box-sizing:border-box;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-overlay);box-shadow:0 8px 24px rgba(0,0,0,.18);outline:none;}
-        .dsh-vm-parse-option{display:flex;align-items:flex-start;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;}
-        .dsh-vm-parse-option:hover,.dsh-vm-parse-option:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none;}
-        .dsh-vm-parse-option-body{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:300px;}
-        .dsh-vm-parse-option-name{font-size:13px;line-height:20px;font-weight:500;}
-        .dsh-vm-parse-option-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-caption);white-space:normal;}
-        .dsh-vm-parse-check{flex:none;width:16px;height:20px;color:var(--dsw-alias-brand-primary);visibility:hidden;}
-        .dsh-vm-parse-option[aria-checked="true"] .dsh-vm-parse-check{visibility:visible;}
-        .dsh-vm-parse-error{margin:4px 6px 2px;font-size:12px;line-height:16px;color:var(--dsw-alias-state-error-primary);}
+        .dsh-vm-parse-item{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:300px;}
+        .dsh-vm-parse-item-name{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);}
+        .dsh-vm-parse-item-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-caption);white-space:normal;}
+        .dsh-vm-parse-native{appearance:auto;font:inherit;}
     `
 
     function ParseLevelIcon({ className, size = 14 }) {
@@ -2100,18 +2209,12 @@ window.__ModuleLoader__.load({
      * persists the user's choice through the settings service so every
      * watch_video call starts from it.
      */
-    function ParseLevelSeat({ sessionId, useSessions, useDocumentPortal, api, t }) {
+    function ParseLevelSeat({ sessionId, useSessions, api, t }) {
       const preset = useSessions((sessions) => sessions.byId?.[sessionId]?.projectionValues?.agentPreset)
-      const DocumentPortal = useDocumentPortal()
       const [level, setLevel] = useState('auto')
       const [open, setOpen] = useState(false)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
-      const [menuStyle, setMenuStyle] = useState(null)
-      const triggerRef = useRef(null)
-      const menuRef = useRef(null)
-      const levelRef = useRef(level)
-      levelRef.current = level
       const visible = preset === 'video'
 
       useEffect(() => {
@@ -2125,71 +2228,24 @@ window.__ModuleLoader__.load({
       }, [visible, api])
 
       useEffect(() => {
-        if (!open) return undefined
-        const onPointerDown = (event) => {
-          if (triggerRef.current?.contains(event.target) || menuRef.current?.contains(event.target)) return
-          setOpen(false)
-        }
-        const onKeyDown = (event) => {
-          if (event.key === 'Escape') {
-            setOpen(false)
-            triggerRef.current?.focus()
-            return
-          }
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          const rows = menuRef.current?.querySelectorAll('[role="menuitemradio"]') ?? []
-          if (rows.length === 0) return
-          event.preventDefault()
-          const current = Array.prototype.indexOf.call(rows, document.activeElement)
-          const next = event.key === 'ArrowDown' ? (current + 1) % rows.length : (current - 1 + rows.length) % rows.length
-          rows[next].focus()
-        }
-        const onViewportChange = () => setOpen(false)
-        document.addEventListener('pointerdown', onPointerDown, true)
-        document.addEventListener('keydown', onKeyDown, true)
-        window.addEventListener('resize', onViewportChange)
-        return () => {
-          document.removeEventListener('pointerdown', onPointerDown, true)
-          document.removeEventListener('keydown', onKeyDown, true)
-          window.removeEventListener('resize', onViewportChange)
-        }
-      }, [open])
-
-      useEffect(() => {
-        if (!open) return
-        const selected = menuRef.current?.querySelector('[aria-checked="true"]')
-        ;(selected ?? menuRef.current?.querySelector('[role="menuitemradio"]'))?.focus()
-      }, [open])
+        if (!visible) setOpen(false)
+      }, [visible])
 
       const toggle = () => {
         if (busy) return
-        setOpen((value) => {
-          const next = !value
-          if (next) {
-            const rect = triggerRef.current?.getBoundingClientRect()
-            if (rect !== undefined) {
-              const width = Math.max(280, Math.round(rect.width))
-              setMenuStyle({
-                position: 'fixed',
-                left: `${Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - width - 8))}px`,
-                top: `${Math.round(rect.top - 6)}px`,
-                transform: 'translateY(-100%)',
-                width: `${width}px`,
-                maxWidth: 'calc(100vw - 16px)',
-              })
-            }
-            // The settings page may have changed the level since this chip mounted.
-            api.snapshot().then((snapshot) => {
-              setLevel(normalizeParseLevel(snapshot?.settings?.parseLevel))
-            }, () => {})
-          }
-          return next
-        })
+        const next = !open
+        setOpen(next)
+        if (next) {
+          // The settings page may have changed the level since this chip mounted.
+          api.snapshot().then((snapshot) => {
+            setLevel(normalizeParseLevel(snapshot?.settings?.parseLevel))
+          }, () => {})
+        }
       }
 
       const choose = async (value) => {
         setOpen(false)
-        if (value === levelRef.current) return
+        if (value === level) return
         setBusy(true)
         setError('')
         try {
@@ -2207,10 +2263,7 @@ window.__ModuleLoader__.load({
       const style = h('style', null, PARSE_SEAT_CSS)
       if (!visible) return style
 
-      return h(React.Fragment, null,
-        style,
-        h('button', {
-          ref: triggerRef,
+      const anchor = h('button', {
           type: 'button',
           className: 'dsh-vm-parse-seat',
           'data-level': level,
@@ -2223,31 +2276,35 @@ window.__ModuleLoader__.load({
         },
         h(ParseLevelIcon, { className: 'dsh-vm-parse-seat-icon' }),
         h('span', { className: 'dsh-vm-parse-seat-label' }, `${t('parseLevel')} · ${currentLabel}`),
-        h(ChevronIcon, { className: 'dsh-vm-parse-chevron' })),
-        open && menuStyle !== null && h(DocumentPortal, null,
-          h('div', {
-            ref: menuRef,
-            className: 'dsh-vm-parse-menu',
-            role: 'menu',
-            'aria-label': t('parseLevel'),
-            tabIndex: -1,
-            style: menuStyle,
-          },
-          PARSE_LEVEL_OPTIONS.map((option) => h('button', {
-            key: option.value,
-            type: 'button',
-            className: 'dsh-vm-parse-option',
-            role: 'menuitemradio',
-            'aria-checked': option.value === level,
-            tabIndex: -1,
+        h(ChevronIcon, { className: 'dsh-vm-parse-chevron' }))
+
+      return h(React.Fragment, null,
+        style,
+        HostMenu === undefined
+          ? h('select', {
+            className: 'dsh-vm-parse-seat dsh-vm-parse-native',
+            value: level,
             disabled: busy,
-            onClick: () => void choose(option.value),
-          },
-          h('span', { className: 'dsh-vm-parse-check', 'aria-hidden': true }, '✓'),
-          h('span', { className: 'dsh-vm-parse-option-body' },
-            h('span', { className: 'dsh-vm-parse-option-name' }, t(option.labelKey)),
-            h('span', { className: 'dsh-vm-parse-option-desc' }, t(option.descKey))))),
-          error !== '' ? h('div', { className: 'dsh-vm-parse-error', role: 'alert' }, error) : null)))
+            'aria-label': t('parseLevel'),
+            title: error !== '' ? error : t('parseLevelSeatHint'),
+            onChange: (event) => void choose(event.target.value),
+          }, PARSE_LEVEL_OPTIONS.map((option) => h('option', { key: option.value, value: option.value }, t(option.labelKey))))
+          : h(HostMenu, {
+            open,
+            onClose: () => setOpen(false),
+            anchor,
+            items: PARSE_LEVEL_OPTIONS.map((option) => ({
+              id: option.value,
+              label: h('span', { className: 'dsh-vm-parse-item' },
+                h('span', { className: 'dsh-vm-parse-item-name' }, t(option.labelKey)),
+                h('span', { className: 'dsh-vm-parse-item-desc' }, t(option.descKey))),
+            })),
+            selectedId: level,
+            onSelect: (value) => void choose(value),
+            align: 'start',
+            side: 'top',
+            portal: true,
+          }))
     }
 
     return {
