@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.0 — 2026-12-28
+
+- Added built-in DeepSeek API pricing presets for the video probe. Model presets cover DeepSeek V4.1 Flash and V4 Pro, each with automatic or explicit peak/off-peak input rates (cache miss: Flash ¥2/¥1, Pro ¥9/¥4.5 per million tokens). Speech presets cover DeepSeek ASR's limited-time 50% off rate (¥0.0065/min), list price (¥0.013/min), local SenseVoice (free), and an automatic option that follows the selected speech service. Custom rates and "No estimate" remain available.
+- Peak/off-peak auto logic uses Beijing time on weekdays (09:00–12:00 and 14:00–18:00 are peak). Chinese public holidays are not embedded; choose the off-peak preset on those days.
+- The probe resolves presets at call time, so its cost block uses the active peak/off-peak rate and speech provider. The settings page shows the currently resolved rate and prefills a custom rate from the active preset. Existing numeric prices remain preserved as Custom.
+- Added pricing tests and README documentation citing DeepSeek's official pricing page (captured 2026-12-28).
+
 ## 1.15.0 — 2026-12-28
 
 - Added native deliverable file cards for tutorial output. The video persona now calls DSH's `present` tool after execution and for generated files (APK, source archive, images, README, documents), so users see cards with the file name, a short description, and open/reveal controls instead of only a path in the reply.

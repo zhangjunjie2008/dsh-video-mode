@@ -46,6 +46,38 @@ test('the client module uses the public package identity', () => {
   assert.ok(descriptors.every((item) => item.id.startsWith('dsh-video-mode#videoMode/')))
 })
 
+test('the client previews DeepSeek preset rates without waiting for a probe', () => {
+  const { formatRate, modelPricePreview, speechPricePreview } = plugin.__test
+  assert.equal(formatRate(0.0065), '0.0065')
+  assert.equal(formatRate(2), '2')
+  assert.equal(formatRate(4.5), '4.5')
+  const peak = modelPricePreview(
+    { modelPricingPreset: 'deepseek-flash-auto' },
+    new Date('2026-12-28T02:00:00Z'),
+  )
+  assert.equal(peak.price, 2)
+  assert.equal(peak.peak, true)
+  const offpeak = modelPricePreview(
+    { modelPricingPreset: 'deepseek-flash-auto' },
+    new Date('2026-12-28T12:00:00Z'),
+  )
+  assert.equal(offpeak.price, 1)
+  assert.equal(offpeak.peak, false)
+
+  const deepseek = speechPricePreview(
+    { speechPricingPreset: 'auto' },
+    { available: true, selection: { providerId: 'deepseek-asr' }, providers: [] },
+  )
+  assert.equal(deepseek.price, 0.0065)
+  assert.equal(deepseek.labelKey, 'priceSpeechDeepSeekPromo')
+  const local = speechPricePreview(
+    { speechPricingPreset: 'auto' },
+    { available: true, selection: { providerId: 'sensevoice-local' }, providers: [] },
+  )
+  assert.equal(local.price, 0)
+  assert.equal(local.labelKey, 'priceSpeechLocalFree')
+})
+
 function makeEvent(text) {
   const target = new FakeElement()
   target.closest = (selector) =>

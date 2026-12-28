@@ -7,6 +7,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_LIBRARY_ROOT, normalizeLibraryDir } from './library-dir.js'
+import {
+  DEFAULT_MODEL_PRICING_PRESET,
+  DEFAULT_SPEECH_PRICING_PRESET,
+  MODEL_PRICING,
+  SPEECH_PRICING,
+} from './pricing.js'
 
 export const SETTINGS_DIR = join(homedir(), '.dsh', 'video-mode')
 export const SETTINGS_FILE = join(SETTINGS_DIR, 'settings.json')
@@ -16,7 +22,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   density: 'auto',
   parseLevel: 'auto',
   transcribeMode: 'auto',
+  modelPricingPreset: DEFAULT_MODEL_PRICING_PRESET,
   inputPricePerMillion: null,
+  speechPricingPreset: DEFAULT_SPEECH_PRICING_PRESET,
   speechPricePerMinute: null,
   comments: true,
   danmaku: false,
@@ -57,6 +65,18 @@ export function normalizeSettings(value) {
     if (typeof source[field] === 'boolean') settings[field] = source[field]
   }
   for (const field of PRICE_FIELDS) settings[field] = normalizePrice(source[field])
+  // Existing profiles stored only the numeric prices. Preserve those as custom
+  // rates; profiles without prices switch to the built-in DeepSeek presets.
+  if (Object.hasOwn(MODEL_PRICING, source.modelPricingPreset)) {
+    settings.modelPricingPreset = source.modelPricingPreset
+  } else if (source.modelPricingPreset === undefined && settings.inputPricePerMillion !== null) {
+    settings.modelPricingPreset = 'custom'
+  }
+  if (Object.hasOwn(SPEECH_PRICING, source.speechPricingPreset)) {
+    settings.speechPricingPreset = source.speechPricingPreset
+  } else if (source.speechPricingPreset === undefined && settings.speechPricePerMinute !== null) {
+    settings.speechPricingPreset = 'custom'
+  }
   return settings
 }
 
@@ -82,6 +102,12 @@ export function validateSettingsPatch(patch) {
       accepted[key] = value
     } else if (key === 'libraryDir') {
       accepted[key] = normalizeLibraryDir(value)
+    } else if (key === 'modelPricingPreset') {
+      if (!Object.hasOwn(MODEL_PRICING, value)) throw new Error('模型价格预设无效')
+      accepted[key] = value
+    } else if (key === 'speechPricingPreset') {
+      if (!Object.hasOwn(SPEECH_PRICING, value)) throw new Error('语音价格预设无效')
+      accepted[key] = value
     } else if (key === 'inputPricePerMillion' || key === 'speechPricePerMinute') {
       const number = value === null || value === '' ? null : Number(value)
       if (number !== null && (!Number.isFinite(number) || number < 0)) {

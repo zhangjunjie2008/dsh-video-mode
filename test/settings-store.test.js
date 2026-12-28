@@ -25,6 +25,8 @@ test('settings normalization keeps only supported values', () => {
   assert.equal(normalized.parseLevel, 'dense')
   assert.equal(normalized.inputPricePerMillion, 2.5)
   assert.equal(normalized.speechPricePerMinute, 0.12)
+  assert.equal(normalized.modelPricingPreset, 'custom')
+  assert.equal(normalized.speechPricingPreset, 'custom')
   assert.equal(normalized.transcribeMode, 'always')
   assert.equal(normalized.comments, false)
   assert.equal(normalized.danmaku, true)
@@ -37,7 +39,14 @@ test('settings normalization keeps only supported values', () => {
   assert.equal(normalizeSettings({ speechPricePerMinute: 'abc' }).speechPricePerMinute, null)
   assert.equal(DEFAULT_SETTINGS.inputPricePerMillion, null)
   assert.equal(DEFAULT_SETTINGS.speechPricePerMinute, null)
+  assert.equal(DEFAULT_SETTINGS.modelPricingPreset, 'deepseek-flash-auto')
+  assert.equal(DEFAULT_SETTINGS.speechPricingPreset, 'auto')
   assert.equal(DEFAULT_SETTINGS.parseLevel, 'auto')
+  assert.equal(normalizeSettings({ modelPricingPreset: 'deepseek-v4-pro-auto' }).modelPricingPreset, 'deepseek-v4-pro-auto')
+  assert.equal(normalizeSettings({ speechPricingPreset: 'local-free' }).speechPricingPreset, 'local-free')
+  assert.equal(normalizeSettings({ modelPricingPreset: 'bogus' }).modelPricingPreset, 'deepseek-flash-auto')
+  assert.equal(normalizeSettings({ inputPricePerMillion: 2.5 }).modelPricingPreset, 'custom')
+  assert.equal(normalizeSettings({ speechPricePerMinute: 0 }).speechPricingPreset, 'custom')
 })
 
 test('settings patches validate known fields and the library path', async (t) => {
@@ -47,6 +56,8 @@ test('settings patches validate known fields and the library path', async (t) =>
     framesPerBatch: '8',
     density: 'auto',
     parseLevel: 'standard',
+    modelPricingPreset: 'deepseek-flash-peak',
+    speechPricingPreset: 'deepseek-asr-list',
     inputPricePerMillion: 2,
     speechPricePerMinute: 0,
     transcribeMode: 'auto',
@@ -59,11 +70,15 @@ test('settings patches validate known fields and the library path', async (t) =>
   assert.equal(accepted.framesPerBatch, 8)
   assert.equal(accepted.libraryDir, join(base, 'video-library'))
   assert.equal(accepted.parseLevel, 'standard')
+  assert.equal(accepted.modelPricingPreset, 'deepseek-flash-peak')
+  assert.equal(accepted.speechPricingPreset, 'deepseek-asr-list')
   assert.equal(accepted.inputPricePerMillion, 2)
   assert.equal(accepted.speechPricePerMinute, 0)
   assert.equal(validateSettingsPatch({ inputPricePerMillion: null }).inputPricePerMillion, null)
   assert.throws(() => validateSettingsPatch({ inputPricePerMillion: -2 }), /非负数字/u)
   assert.throws(() => validateSettingsPatch({ speechPricePerMinute: 'abc' }), /非负数字/u)
+  assert.throws(() => validateSettingsPatch({ modelPricingPreset: 'bogus' }), /模型价格预设无效/u)
+  assert.throws(() => validateSettingsPatch({ speechPricingPreset: 'bogus' }), /语音价格预设无效/u)
 
   assert.throws(() => validateSettingsPatch({ unknown: true }), /未知/u)
   assert.throws(() => validateSettingsPatch({ framesPerBatch: 7 }), /8、12/u)

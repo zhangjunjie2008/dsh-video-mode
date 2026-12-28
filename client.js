@@ -40,6 +40,82 @@ window.__ModuleLoader__.load({
     const URL_TRAILING = /[.,;:!?)\]}"']+$/u
     const DIRECT_VIDEO = /\.(?:mp4|m4v|webm|mov|mkv|avi|flv|m3u8)$/iu
     const DOUYIN_SHARE_TEXT = /(?:复制此链接|直接观看视频|dou音搜索|抖音搜索|打开\s*【?(?:dou音|抖音)】?)/iu
+    const SPEECH_PRICE_DEEPSEEK_PROMO = 0.0065
+    const SPEECH_PRICE_DEEPSEEK_LIST = 0.013
+    const MODEL_PRICE_PRESETS = Object.freeze([
+      { value: 'deepseek-flash-auto', labelKey: 'priceModelFlashAuto', mode: 'auto', peak: 2, offPeak: 1 },
+      { value: 'deepseek-flash-peak', labelKey: 'priceModelFlashPeak', mode: 'peak', peak: 2, offPeak: 1 },
+      { value: 'deepseek-flash-offpeak', labelKey: 'priceModelFlashOffPeak', mode: 'offpeak', peak: 2, offPeak: 1 },
+      { value: 'deepseek-v4-pro-auto', labelKey: 'priceModelProAuto', mode: 'auto', peak: 9, offPeak: 4.5 },
+      { value: 'deepseek-v4-pro-peak', labelKey: 'priceModelProPeak', mode: 'peak', peak: 9, offPeak: 4.5 },
+      { value: 'deepseek-v4-pro-offpeak', labelKey: 'priceModelProOffPeak', mode: 'offpeak', peak: 9, offPeak: 4.5 },
+      { value: 'custom', labelKey: 'priceCustom', mode: 'custom' },
+      { value: 'none', labelKey: 'priceNone', mode: 'none' },
+    ])
+    const SPEECH_PRICE_PRESETS = Object.freeze([
+      { value: 'auto', labelKey: 'priceSpeechAuto', mode: 'auto' },
+      { value: 'deepseek-asr-promo', labelKey: 'priceSpeechDeepSeekPromo', mode: 'fixed', price: SPEECH_PRICE_DEEPSEEK_PROMO },
+      { value: 'deepseek-asr-list', labelKey: 'priceSpeechDeepSeekList', mode: 'fixed', price: SPEECH_PRICE_DEEPSEEK_LIST },
+      { value: 'local-free', labelKey: 'priceSpeechLocalFree', mode: 'fixed', price: 0 },
+      { value: 'custom', labelKey: 'priceCustom', mode: 'custom' },
+      { value: 'none', labelKey: 'priceNone', mode: 'none' },
+    ])
+    const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
+    const PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]]
+
+    function isBeijingPeak(now = new Date()) {
+      const date = now instanceof Date ? now : new Date(now)
+      if (Number.isNaN(date.getTime())) return false
+      const beijing = new Date(date.getTime() + BEIJING_OFFSET_MS)
+      const weekday = beijing.getUTCDay()
+      if (weekday === 0 || weekday === 6) return false
+      const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes()
+      return PEAK_WINDOWS.some(([start, end]) => minutes >= start && minutes < end)
+    }
+
+    function formatRate(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return ''
+      const text = number.toFixed(4)
+      return text.includes('.') ? text.replace(/0+$/u, '').replace(/\.$/u, '') : text
+    }
+
+    function modelPricePreview(settings, now = new Date()) {
+      const preset = MODEL_PRICE_PRESETS.find((item) => item.value === settings?.modelPricingPreset) ?? MODEL_PRICE_PRESETS[0]
+      if (preset.mode === 'custom') {
+        const number = Number(settings?.inputPricePerMillion)
+        return { price: Number.isFinite(number) && number >= 0 ? number : null, peak: null, mode: 'custom', preset }
+      }
+      if (preset.mode === 'none') return { price: null, peak: null, mode: 'none', preset }
+      const peak = preset.mode === 'auto' ? isBeijingPeak(now) : preset.mode === 'peak'
+      return { price: peak ? preset.peak : preset.offPeak, peak, mode: 'preset', preset }
+    }
+
+    function speechPricePreview(settings, speech) {
+      const preset = SPEECH_PRICE_PRESETS.find((item) => item.value === settings?.speechPricingPreset) ?? SPEECH_PRICE_PRESETS[0]
+      if (preset.mode === 'custom') {
+        const number = Number(settings?.speechPricePerMinute)
+        return { price: Number.isFinite(number) && number >= 0 ? number : null, mode: 'custom', labelKey: null, preset }
+      }
+      if (preset.mode === 'none') return { price: null, mode: 'none', labelKey: null, preset }
+      if (preset.mode === 'fixed') return { price: preset.price, mode: 'preset', labelKey: preset.labelKey, preset }
+      if (speech?.available !== true) {
+        return { price: null, mode: 'no-service', labelKey: null, preset }
+      }
+      const providerId = String(speech?.selection?.providerId ?? '')
+      if (/deepseek/iu.test(providerId)) {
+        return { price: SPEECH_PRICE_DEEPSEEK_PROMO, mode: 'auto', labelKey: 'priceSpeechDeepSeekPromo', preset }
+      }
+      if (/sensevoice/iu.test(providerId)) {
+        return { price: 0, mode: 'auto', labelKey: 'priceSpeechLocalFree', preset }
+      }
+      const provider = (Array.isArray(speech?.providers) ? speech.providers : [])
+        .find((item) => item?.id === providerId)
+      if (provider?.location === 'host-local') {
+        return { price: 0, mode: 'auto', labelKey: 'priceSpeechLocalFree', preset }
+      }
+      return { price: null, mode: 'unknown', labelKey: null, preset }
+    }
 
     function remoteCodec(typeSymbol) {
       return {
@@ -460,6 +536,7 @@ window.__ModuleLoader__.load({
         .dsh-vm-stack{display:flex;flex-direction:column;gap:8px;}
         .dsh-vm-inline{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
         .dsh-vm-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.65;}
+        .dsh-vm-price-note{margin:6px 0 2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.65;}
         .dsh-vm-result{margin-top:4px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:color-mix(in srgb,var(--dsw-alias-label-primary) 2.5%,transparent);font-size:12px;line-height:1.65;color:var(--dsw-alias-label-secondary);}
         .dsh-vm-result.ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 25%,transparent);}
         .dsh-vm-result.error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 25%,transparent);}
@@ -695,15 +772,40 @@ window.__ModuleLoader__.load({
       parseLevelSeatHint: '选择视频解析等级',
       parseLevelChanged: '解析等级已切换',
       priceTitle: '费用估算',
-      priceDesc: '填写当前模型和语音服务的单价后，watch_video 的时长/消耗探测会直接显示预计金额。单价只保存在本机，用于估算；不会读取账户余额或平台账单。',
+      priceDesc: '可直接选择 DeepSeek 官方价格预设，或改用自定义单价。探测会按当前峰谷时段和语音服务计算预计金额；单价只保存在本机，不会读取账户余额或平台账单。',
+      priceModelPreset: '模型价格预设',
+      priceModelPresetDesc: '内置 DeepSeek 官方 API 价格。视频画面按输入 token（缓存未命中）估算；「自动峰谷」按北京时间周一至周五 9:00–12:00、14:00–18:00 为高峰，其余为半价空闲时段（未内置法定节假日调整）。V4 Pro 不支持图像理解，需要看画面时请用 V4.1 Flash。',
+      priceModelFlashAuto: 'DeepSeek V4.1 Flash · 自动峰谷',
+      priceModelFlashPeak: 'DeepSeek V4.1 Flash · 高峰',
+      priceModelFlashOffPeak: 'DeepSeek V4.1 Flash · 空闲',
+      priceModelProAuto: 'DeepSeek V4 Pro · 自动峰谷',
+      priceModelProPeak: 'DeepSeek V4 Pro · 高峰',
+      priceModelProOffPeak: 'DeepSeek V4 Pro · 空闲',
+      priceCustom: '自定义',
+      priceNone: '不估算',
       priceInput: '模型输入单价',
-      priceInputDesc: '当前模型每百万输入 token 的价格（包含图片视觉 token）。留空表示暂不估算模型费用；填 0 表示免费。',
+      priceInputDesc: '仅在选择「自定义」时生效：当前模型每百万输入 token 的价格（包含图片视觉 token）。',
       priceInputUnit: '元 / 百万 token',
+      priceSpeechPreset: '语音价格预设',
+      priceSpeechPresetDesc: 'DeepSeek ASR 官方语音识别价：限时 5 折 ¥0.39/小时（约 ¥0.0065/分钟），刊例价 ¥0.78/小时（约 ¥0.013/分钟）；本地 SenseVoice 免费。「自动」按当前语音服务选择；优惠结束或使用其他服务时请改选或自定义。',
+      priceSpeechAuto: '自动（按当前语音服务）',
+      priceSpeechDeepSeekPromo: 'DeepSeek ASR · 限时 5 折',
+      priceSpeechDeepSeekList: 'DeepSeek ASR · 刊例价',
+      priceSpeechLocalFree: '本地 SenseVoice · 免费',
       priceSpeech: '语音转写单价',
-      priceSpeechDesc: '所配置语音识别服务每转写 1 分钟音频的价格。留空表示暂不估算转写费用；填 0 表示免费。',
+      priceSpeechDesc: '仅在选择「自定义」时生效：所配置语音识别服务每转写 1 分钟音频的价格。',
       priceSpeechUnit: '元 / 分钟',
       priceUnset: '未设置',
-      priceHint: '金额只是参考估算：画面按 DeepSeek 视觉 token 规则、旁白文字约 200 token/分钟、每次调用另有少量文本开销计算；不含模型后续回复和多轮上下文重发，实际以所用模型和平台账单为准。',
+      priceCurrent: '当前估算',
+      pricePeak: '高峰时段',
+      priceOffPeak: '空闲时段',
+      priceCacheMiss: '缓存未命中',
+      priceFree: '免费',
+      priceNotEstimatedModel: '不估算模型费用',
+      priceNotEstimatedSpeech: '不估算语音费用',
+      priceSpeechNoService: '未检测到可用语音服务，暂不估算语音费用',
+      priceSpeechUnknownProvider: '当前语音服务没有内置价格，请改选预设或自定义',
+      priceHint: '金额只是参考估算：画面按 DeepSeek 视觉 token 规则（14px patch、最多 1024 token/图）、旁白文字约 200 token/分钟、每次调用另有 400 token 文本开销计算；不含模型回复、笔记生成和多轮上下文重发。价格来自 DeepSeek 官方定价页（2026-12-28）；峰谷时段、限时优惠和模型价格可能变化，实际以平台账单为准。',
       transcribe: '旁白转写',
       transcribeDesc: '想稳定转写旁白（教程、口播）请选「总是」；「自动兜底」只在没有可用画面时才转写。也可以在对话里明确让 Agent 转写。音频会交给所选语音服务，可能按时长计费；已转写片段会缓存。',
       transcribeOff: '关闭',
@@ -890,15 +992,40 @@ window.__ModuleLoader__.load({
       parseLevelSeatHint: 'Choose the video parse level',
       parseLevelChanged: 'Parse level updated',
       priceTitle: 'Cost estimate',
-      priceDesc: 'Set your model and speech-service rates and watch_video probes show an estimated amount. Rates stay local and are used only for estimates; the plugin never reads balances or platform bills.',
+      priceDesc: 'Choose a built-in DeepSeek price preset or use custom rates. Probes estimate costs from the current peak/off-peak window and speech service. Rates stay local and are used only for estimates; the plugin never reads balances or platform bills.',
+      priceModelPreset: 'Model price preset',
+      priceModelPresetDesc: 'Built-in DeepSeek API pricing. Video frames are estimated at the cache-miss input rate. Auto peak/off-peak uses Beijing time: Monday-Friday 09:00–12:00 and 14:00–18:00 are peak; all other times are half-price off-peak (Chinese public holidays are not embedded). V4 Pro does not support vision; use V4.1 Flash when frames need to be viewed.',
+      priceModelFlashAuto: 'V4.1 Flash · Auto peak/off-peak',
+      priceModelFlashPeak: 'V4.1 Flash · Peak',
+      priceModelFlashOffPeak: 'V4.1 Flash · Off-peak',
+      priceModelProAuto: 'V4 Pro · Auto peak/off-peak',
+      priceModelProPeak: 'V4 Pro · Peak',
+      priceModelProOffPeak: 'V4 Pro · Off-peak',
+      priceCustom: 'Custom',
+      priceNone: 'No estimate',
       priceInput: 'Model input price',
-      priceInputDesc: 'Price per million input tokens for the current model (including image vision tokens). Leave empty to skip model-cost estimates; enter 0 for free.',
+      priceInputDesc: 'Used only with Custom: price per million input tokens for the current model (including image vision tokens).',
       priceInputUnit: 'CNY / million tokens',
+      priceSpeechPreset: 'Speech price preset',
+      priceSpeechPresetDesc: 'DeepSeek ASR official speech pricing: limited-time 50% off at CNY 0.39/hour (about CNY 0.0065/min) or list price CNY 0.78/hour (about CNY 0.013/min); local SenseVoice is free. Automatic follows the selected speech service. Switch or customize when the promotion ends or for other services.',
+      priceSpeechAuto: 'Automatic (current service)',
+      priceSpeechDeepSeekPromo: 'DeepSeek ASR · 50% off',
+      priceSpeechDeepSeekList: 'DeepSeek ASR · list price',
+      priceSpeechLocalFree: 'Local SenseVoice · Free',
       priceSpeech: 'Speech transcription price',
-      priceSpeechDesc: 'Price per minute of audio transcribed by the configured speech service. Leave empty to skip transcription-cost estimates; enter 0 for free.',
+      priceSpeechDesc: 'Used only with Custom: price per minute of audio transcribed by the configured speech service.',
       priceSpeechUnit: 'CNY / minute',
       priceUnset: 'Not set',
-      priceHint: 'Estimates only: images follow DeepSeek vision token accounting, narration text assumes about 200 tokens per minute, and each call adds a small text overhead. Model replies, note generation, and repeated context in later turns are excluded; your provider bill is authoritative.',
+      priceCurrent: 'Current estimate',
+      pricePeak: 'Peak',
+      priceOffPeak: 'Off-peak',
+      priceCacheMiss: 'cache miss',
+      priceFree: 'Free',
+      priceNotEstimatedModel: 'Model cost not estimated',
+      priceNotEstimatedSpeech: 'Speech cost not estimated',
+      priceSpeechNoService: 'No speech service detected; speech cost is not estimated',
+      priceSpeechUnknownProvider: 'The current speech service has no built-in price; pick a preset or custom rate',
+      priceHint: 'Estimates only: images follow DeepSeek vision token accounting (14px patches, at most 1024 tokens per image), narration text assumes about 200 tokens per minute, and each call adds about 400 text tokens. Model replies, note generation, and repeated context in later turns are excluded. Prices come from DeepSeek’s official pricing page (captured 2026-12-28); peak windows, promotions, and model prices may change. Your provider bill is authoritative.',
       transcribe: 'Narration transcription',
       transcribeDesc: 'To reliably transcribe narration (tutorials, talking-head videos), choose Always. Automatic fallback transcribes only when no usable frames are available. You can also ask the agent to transcribe in chat. Audio goes to the selected speech service, which may bill by duration; transcribed chunks are cached.',
       transcribeOff: 'Off',
@@ -1888,25 +2015,76 @@ window.__ModuleLoader__.load({
 
       function renderPricing() {
         const settings = snapshot.settings
+        const modelPreset = settings.modelPricingPreset ?? 'deepseek-flash-auto'
+        const speechPreset = settings.speechPricingPreset ?? 'auto'
+        const modelPreview = modelPricePreview(settings)
+        const speechPreview = speechPricePreview(settings, snapshot.speech)
+        const modelHint =
+          modelPreview.mode === 'custom'
+            ? ''
+            : modelPreview.price === null
+              ? t('priceNotEstimatedModel')
+              : `${t('priceCurrent')}：${formatRate(modelPreview.price)} ${t('priceInputUnit')}（${modelPreview.peak ? t('pricePeak') : t('priceOffPeak')}，${t('priceCacheMiss')}）`
+        let speechHint = ''
+        if (speechPreview.mode !== 'custom') {
+          if (speechPreview.mode === 'none') speechHint = t('priceNotEstimatedSpeech')
+          else if (speechPreview.mode === 'no-service') speechHint = t('priceSpeechNoService')
+          else if (speechPreview.mode === 'unknown') speechHint = t('priceSpeechUnknownProvider')
+          else if (speechPreview.price === 0) speechHint = `${t('priceCurrent')}：${t('priceFree')}（${t(speechPreview.labelKey)}）`
+          else if (speechPreview.price === null) speechHint = t('priceSpeechUnknownProvider')
+          else speechHint = `${t('priceCurrent')}：${formatRate(speechPreview.price)} ${t('priceSpeechUnit')}（${t(speechPreview.labelKey)}）`
+        }
         return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
-          h(SettingsInfoRow, { label: t('priceInput'), description: t('priceInputDesc') },
-            h(SettingsPriceInput, {
-              value: settings.inputPricePerMillion,
+          h(SettingsInfoRow, { label: t('priceModelPreset'), description: t('priceModelPresetDesc') },
+            h(SettingsSelect, {
+              value: modelPreset,
+              label: t('priceModelPreset'),
               disabled: saving,
-              label: t('priceInput'),
-              placeholder: t('priceUnset'),
-              unit: t('priceInputUnit'),
-              onCommit: (value) => void savePatch({ inputPricePerMillion: value }),
+              options: MODEL_PRICE_PRESETS.map((option) => ({ value: option.value, label: t(option.labelKey) })),
+              onChange: (value) => {
+                const patch = { modelPricingPreset: value }
+                if (value === 'custom' && settings.inputPricePerMillion === null && modelPreview.price !== null) {
+                  patch.inputPricePerMillion = modelPreview.price
+                }
+                void savePatch(patch)
+              },
             })),
-          h(SettingsInfoRow, { label: t('priceSpeech'), description: t('priceSpeechDesc') },
-            h(SettingsPriceInput, {
-              value: settings.speechPricePerMinute,
+          modelPreset === 'custom'
+            ? h(SettingsInfoRow, { label: t('priceInput'), description: t('priceInputDesc') },
+              h(SettingsPriceInput, {
+                value: settings.inputPricePerMillion,
+                disabled: saving,
+                label: t('priceInput'),
+                placeholder: t('priceUnset'),
+                unit: t('priceInputUnit'),
+                onCommit: (value) => void savePatch({ inputPricePerMillion: value }),
+              }))
+            : h('p', { className: 'dsh-vm-price-note' }, modelHint),
+          h(SettingsInfoRow, { label: t('priceSpeechPreset'), description: t('priceSpeechPresetDesc') },
+            h(SettingsSelect, {
+              value: speechPreset,
+              label: t('priceSpeechPreset'),
               disabled: saving,
-              label: t('priceSpeech'),
-              placeholder: t('priceUnset'),
-              unit: t('priceSpeechUnit'),
-              onCommit: (value) => void savePatch({ speechPricePerMinute: value }),
+              options: SPEECH_PRICE_PRESETS.map((option) => ({ value: option.value, label: t(option.labelKey) })),
+              onChange: (value) => {
+                const patch = { speechPricingPreset: value }
+                if (value === 'custom' && settings.speechPricePerMinute === null && speechPreview.price !== null) {
+                  patch.speechPricePerMinute = speechPreview.price
+                }
+                void savePatch(patch)
+              },
             })),
+          speechPreset === 'custom'
+            ? h(SettingsInfoRow, { label: t('priceSpeech'), description: t('priceSpeechDesc') },
+              h(SettingsPriceInput, {
+                value: settings.speechPricePerMinute,
+                disabled: saving,
+                label: t('priceSpeech'),
+                placeholder: t('priceUnset'),
+                unit: t('priceSpeechUnit'),
+                onCommit: (value) => void savePatch({ speechPricePerMinute: value }),
+              }))
+            : h('p', { className: 'dsh-vm-price-note' }, speechHint),
           h('p', { className: 'dsh-vm-hint' }, t('priceHint')))
       }
 
@@ -2399,6 +2577,9 @@ window.__ModuleLoader__.load({
       },
       __test: {
         PARSE_LEVEL_OPTIONS,
+        formatRate,
+        modelPricePreview,
+        speechPricePreview,
         normalizeParseLevel,
         ParseLevelSeat,
         findVideoLink,

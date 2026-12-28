@@ -17,7 +17,7 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 - Samples real frames in chronological order for vision-capable models, at up to 1600px wide.
 - Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips).
 - Probe before spending: `watch_video({url, probeOnly: true})` reads only basic info, media type, duration, and a consumption estimate (full-study frames, pagination batches, and transcription audio minutes). It does not extract frames, download images, transcribe, return descriptions/comments/subtitles, or write to the video library. Parse only after the user confirms.
-- Cost estimate: after filling in the current model's input price (CNY per million tokens) and the speech transcription price (CNY per minute) under Settings → Video mode → Cost estimate, probes include estimated tokens and amounts for the Standard, paginated, Dense, and Efficient plans plus the optional speech cost. With no prices set, only token estimates are shown. Amounts are estimates only and exclude model replies and repeated context in later turns; the provider's bill is authoritative.
+- Cost estimate: built-in DeepSeek API price presets let you choose DeepSeek V4.1 Flash / V4 Pro input rates (peak, off-peak, or automatic), and DeepSeek ASR's limited-time 50% off rate, list price, or local SenseVoice free. Custom rates are still available. Probes include estimated tokens and amounts for the Standard, paginated, Dense, and Efficient plans plus the optional speech cost. Amounts are estimates only and exclude model replies and repeated context in later turns; prices and peak windows can change, and the provider's bill is authoritative. See “Cost estimate and built-in pricing” below.
 - Long videos are not rejected: videos over 60 minutes, or with an unknown duration, return only the probe estimate until the user explicitly agrees. After agreement, pass `acceptLongVideo: true` to parse. A single `fullStudy` call still covers the timeline with roughly 90–120 frames; use pagination or segments for finer coverage, which costs more calls.
 - The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames); **Dense** parses in high-density segments, about 300 frames at most 20 per call, continuing until the whole video is covered, at a noticeably higher cost; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles or explicitly enabled transcription carry the content), text-first when subtitles or enabled transcription exist, and OCR of on-screen text when an OCR engine is installed; re-view details in high resolution on demand. The choice is saved as the default for every `watch_video` call.
 - After speech recognition is enabled (see “Enable narration transcription” below), narration is transcribed with timestamps and cached in 60-second chunks.
@@ -42,7 +42,7 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 
 ### Settings page
 
-Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, enable or choose a speech provider and viewing preferences, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
+Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, enable or choose a speech provider and viewing preferences, choose DeepSeek model/speech price presets or custom rates, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
 
 ## Installation
 
@@ -53,7 +53,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.15.0/dsh-video-mode-1.15.0.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.16.0/dsh-video-mode-1.16.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -73,6 +73,36 @@ Speech recognition is **not bundled with Video mode**. You first need a DSH plug
    - Leave **Speech provider** on **Automatic**, or choose a specific recognizer. Seeing a recognizer here means DSH has loaded it.
    - For reliable narration transcription of tutorials and talking-head videos, set **Narration transcription** to **Always**. **Automatic fallback** transcribes only when no usable frames are available, so ordinary videos are not transcribed by default. You can also ask the agent in chat to transcribe the narration for a single call.
 5. If this area keeps saying “No speech recognition service detected”, first check that Voice input is actually enabled and that DSH was fully restarted. Video mode does not install speech plugins; any DSH plugin that provides `speechToText` can be used.
+
+### Cost estimate and built-in pricing
+
+DeepSeek Harness itself is free; costs come from the model and speech APIs you connect. Video mode embeds DeepSeek's official prices (captured 2026-12-28 from [DeepSeek Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing/)). Under **Settings → Video mode → Cost estimate** you can pick a preset or switch to **Custom** and enter any rate.
+
+**Model input rate** (cache miss, CNY per million tokens):
+
+| Preset | Peak | Off-peak |
+|---|---|---|
+| DeepSeek V4.1 Flash | 2 | 1 |
+| DeepSeek V4 Pro | 9 | 4.5 |
+
+- Auto peak/off-peak uses Beijing time: Monday-Friday 09:00–12:00 and 14:00–18:00 are peak; all other times (including weekends) are off-peak at half the peak rate.
+- **Chinese public holidays are not embedded**: choose the model's Off-peak preset on those days.
+- Video frames are newly sent input and are normally priced at cache miss; choose Custom if your requests hit cache or use another model.
+- DeepSeek V4 Pro does not support vision; use V4.1 Flash or another vision-capable model when Video mode needs to view frames.
+- The estimate covers model input tokens and speech transcription only, not model replies, note generation, or repeated context in later turns.
+
+**Speech transcription rate**:
+
+| Preset | Price |
+|---|---|
+| DeepSeek ASR · 50% off | CNY 0.39/hour, about CNY 0.0065/min |
+| DeepSeek ASR · list price | CNY 0.78/hour, about CNY 0.013/min |
+| Local SenseVoice | Free |
+
+- Automatic follows the current speech service: DeepSeek ASR uses the limited-time 50% off rate; local SenseVoice is free.
+- The promotion may end; switch to the list-price preset or Custom afterwards.
+
+Auto peak/off-peak windows and preset rates are resolved on each probe. The settings page shows the currently resolved rate. Amounts are always estimates; the provider's bill is authoritative.
 
 ## Quick start
 

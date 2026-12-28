@@ -15,8 +15,9 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.15.0'
+} from './watch-core.js?v=1.16.0'
 import { exportNotesFile } from './notes-export.js'
+import { resolvePricing } from './pricing.js'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-store.js'
 import { PARSE_LEVELS } from './settings-store.js'
 
@@ -899,6 +900,14 @@ export function apply(ctx, config = {}) {
       const denseStudy = args.denseStudy ?? parseLevel === 'dense'
       const fullStudy = args.fullStudy ?? parseLevel === 'standard'
       const efficientStudy = args.efficientStudy ?? parseLevel === 'efficient'
+      const speech = ctx.get('speechToText')
+      let speechSnapshot
+      try {
+        speechSnapshot = speech?.snapshot?.()
+      } catch {
+        speechSnapshot = undefined
+      }
+      const pricing = resolvePricing(settings, speechSnapshot)
       const info = await watchVideo(
         {
           ...args,
@@ -909,8 +918,8 @@ export function apply(ctx, config = {}) {
           efficientStudy,
           parseLevel,
           pricing: {
-            inputPricePerMillion: settings.inputPricePerMillion,
-            speechPricePerMinute: settings.speechPricePerMinute,
+            inputPricePerMillion: pricing.inputPricePerMillion,
+            speechPricePerMinute: pricing.speechPricePerMinute,
           },
           comments: args.comments !== undefined ? args.comments : settings.comments,
           danmaku: args.danmaku !== undefined ? args.danmaku : settings.danmaku,
@@ -922,7 +931,7 @@ export function apply(ctx, config = {}) {
           signal: exec.signal,
           saveImage,
           ffmpegPath,
-          speech: ctx.get('speechToText'),
+          speech,
           cookies,
         },
       )
