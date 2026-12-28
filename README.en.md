@@ -8,6 +8,21 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 
 > This is an unofficial community plugin, not affiliated with or endorsed by DeepSeek, Bilibili, Douyin, or their affiliates.
 
+![Cost estimate: built-in DeepSeek model and speech price presets](assets/screenshot-1.png)
+
+![Watching and transcription: frames per batch, density, parse level and speech provider](assets/screenshot-2.png)
+
+## Why a video *mode*?
+
+Plenty of plugins summarize videos or turn them into notes. dsh-video-mode goes further: it connects a tutorial you have understood to the work of actually getting it done.
+
+1. **Understand** — sampled frames plus narration transcription, aligned to timestamps.
+2. **Plan** — a structured tutorial plan where every step carries a video timestamp, target, input, expected result, acceptance check, failure fallback, and status.
+3. **Do and verify** — ask the agent to “do it like that video”; it reads the saved plan back, drives browser, desktop and file tools step by step, and records what passed.
+4. **Keep the record** — notes, steps, timestamps and verification results stay in a local video library that survives sessions and can be exported.
+
+It focuses on **Bilibili, Douyin (including Douyin image posts), and direct video URLs**, and uses DSH's official speech-recognition service for optional narration transcripts.
+
 ## Features
 
 ### Watch videos
