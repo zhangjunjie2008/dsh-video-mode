@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0 — 2026-12-28
+
+- Added a read-only duration and cost probe to `watch_video` (`probeOnly: true`). It reports media type, duration, estimated full-study/paginated frames, and audio minutes without extracting frames, transcribing, downloading images, returning bulky metadata, or writing to the library.
+- Videos longer than 60 minutes, or with an unknown duration, now return the probe result instead of parsing until the user explicitly agrees. After agreement, `acceptLongVideo: true` allows parsing, including full-study runs over one hour.
+- Added cost-aware workflow guidance so agents ask before spending on parsing. A single full-study pass still covers the timeline with roughly 90–120 frames; finer coverage can use paginated or segmented passes with additional cost.
+
 ## 1.9.2 — 2026-12-28
 
 - `video_notes` now supports bounded, incremental plan saves (`appendExecutionSteps`), with at most two execution steps per call. Plans with many steps no longer need a single oversized tool-argument JSON object.

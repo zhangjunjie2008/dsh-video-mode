@@ -16,6 +16,8 @@
 - 读取标题、作者、时长、简介、播放数据、热门评论、字幕和弹幕（可用性取决于平台与登录状态）。
 - 按时间抽帧并把真实画面交给支持图片的模型；画面宽度最高 1600px。
 - 普通观看按批返回，避免一次消耗太多 token。教程类可以使用 `fullStudy: true`，单次调用覆盖到片尾并返回约 90–120 帧（短片更少）。
+- 先探测再解析：`watch_video({url, probeOnly: true})` 只读取基本信息、类型、时长和预计消耗（完整学习约多少帧、分页多少次、转写约多少分钟音频），不抽帧、不转写、不下载图片、不返回简介/评论/字幕、不写入视频库。用户确认后再正式解析。
+- 超过 60 分钟的视频不是不能解析：未得到用户明确同意时只返回探测结果；用户同意后传 `acceptLongVideo: true` 即可解析。单次 `fullStudy` 仍按约 90–120 帧覆盖时间轴，更细的覆盖可改用分页或分段，并会增加消耗。
 - 配置了语音识别服务后，可以按 60 秒一段转写旁白，带时间戳与画面对照，并缓存已转写片段。
 - 抖音分享文案粘贴后，视频链接会变成可点击的引用芯片，正文自动折叠为 DSH 的「抖音文案」引用块；普通链接或自己写的说明不会被强制折叠。
 
@@ -49,7 +51,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.2/dsh-video-mode-1.9.2.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.10.0/dsh-video-mode-1.10.0.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
@@ -60,7 +62,11 @@ dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh
 
 1. 切到「视频模式」。
 2. 粘贴视频链接或抖音分享文案。
-3. 对教程类内容，可以直接说：
+3. 想先确认时长和消耗，可以直接说：
+
+   > 先告诉我这个视频多长、完整看大概要多少帧、转写要多少分钟音频，再让我决定是否解析。
+
+   确认后，对教程类内容可以说：
 
    > 看完这个教程，整理成步骤计划，先告诉我需要准备什么，不要开始操作。
 
@@ -72,7 +78,9 @@ Agent 的内部流程是：
 
 ```text
 粘贴链接
-  → watch_video（教程类用 fullStudy: true, transcribe: true）
+  → watch_video({url, probeOnly: true})：看类型、时长和预计消耗
+  → 用户决定是否解析（超过 60 分钟必须先明确同意）
+  → watch_video（教程类用 fullStudy: true, transcribe: true；超过 60 分钟加 acceptLongVideo: true）
   → 保存结构化计划到视频库
   → 检查当前环境并给出执行计划
   → 用户确认
@@ -134,7 +142,7 @@ $env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-wi
 npm test
 ```
 
-测试覆盖：视频库路径校验与迁移、设置校验、分页与全片学习计划、结构化教程状态、本地命令发现、客户端粘贴转化。
+测试覆盖：视频库路径校验与迁移、设置校验、分页与全片学习计划、时长探测与长视频确认、结构化教程状态、本地命令发现、客户端粘贴转化。
 
 ## 许可
 

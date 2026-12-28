@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  buildVideoProbe,
   listVideoLibrary,
   planCoverage,
   planStudyCoverage,
@@ -41,6 +42,79 @@ test('normal coverage still paginates while full study covers the range in one p
   const unknown = planStudyCoverage({}, 0, 90)
   assert.equal(unknown.complete, false)
   assert.equal(unknown.nextStart, 60)
+})
+
+test('duration probe estimates consumption and gates long videos until accepted', () => {
+  const probe = buildVideoProbe(
+    { maxFrames: 12, targetFrames: 60 },
+    { type: 'video', duration: 5400, imageSources: [] },
+  )
+  assert.equal(probe.kind, 'video')
+  assert.equal(probe.durationLabel, '1:30:00')
+  assert.equal(probe.longVideo, true)
+  assert.equal(probe.requiresConfirmation, true)
+  assert.equal(probe.fullStudyFrames, 90)
+  assert.equal(probe.pagedFramesTotal, 60)
+  assert.equal(probe.pagedFramesPerCall, 12)
+  assert.equal(probe.pagedCalls, 5)
+  assert.equal(probe.audioMinutes, 90)
+
+  const accepted = buildVideoProbe(
+    { acceptLongVideo: true, maxFrames: 12, targetFrames: 120 },
+    { type: 'video', duration: 5400, imageSources: [] },
+  )
+  assert.equal(accepted.requiresConfirmation, false)
+  assert.equal(accepted.fullStudyFrames, 120)
+  assert.equal(planStudyCoverage({}, 5400, 120).complete, true)
+
+  const unknown = buildVideoProbe({}, { type: 'video', duration: 0 })
+  assert.equal(unknown.requiresConfirmation, true)
+  assert.equal(unknown.longVideo, false)
+  assert.equal(unknown.durationLabel, '')
+  assert.equal(unknown.fullStudyFrames, undefined)
+  assert.equal(buildVideoProbe({ acceptLongVideo: true }, { type: 'video', duration: 0 }).requiresConfirmation, false)
+
+  const note = buildVideoProbe({}, { type: 'note', duration: 0, imageCount: 7, imageSources: [] })
+  assert.equal(note.kind, 'note')
+  assert.equal(note.imageCount, 7)
+  assert.equal(note.requiresConfirmation, false)
+  assert.equal(note.longVideo, false)
+
+  const audio = buildVideoProbe({}, { type: 'audio', duration: 5400 })
+  assert.equal(audio.audioMinutes, 90)
+  assert.equal(audio.requiresConfirmation, true)
+  assert.equal(audio.fullStudyFrames, undefined)
+})
+
+test('probe output states that nothing was watched and asks for consent', () => {
+  const blocks = renderValue({
+    type: 'video',
+    platform: 'direct',
+    id: 'long.mp4',
+    url: 'https://example.test/long.mp4',
+    title: 'Long tutorial',
+    author: '',
+    authorId: '',
+    duration: 5400,
+    publishedAt: '',
+    description: '',
+    tags: [],
+    stats: { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, coins: 0, danmaku: 0 },
+    comments: [],
+    danmaku: [],
+    subtitle: '',
+    frames: [],
+    notes: [],
+    probe: buildVideoProbe({}, { type: 'video', duration: 5400 }),
+  })
+  const text = blocks[0].text
+  assert.match(text, /时长与消耗探测/u)
+  assert.match(text, /视频时长：1:30:00/u)
+  assert.match(text, /超过 60 分钟/u)
+  assert.match(text, /acceptLongVideo=true/u)
+  assert.match(text, /本次只是探测/u)
+  assert.doesNotMatch(text, /以下是按时间顺序抽取的画面/u)
+  assert.doesNotMatch(text, /字幕：这个视频没有可读取的字幕/u)
 })
 
 test('full study output marks the complete pass and warns about untrusted video content', () => {

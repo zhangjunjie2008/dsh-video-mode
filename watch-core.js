@@ -31,6 +31,8 @@ const MAX_FRAMES_PER_CALL = 20
 /** Full-video study samples the whole range in one call, but still bounds its image count. */
 const MAX_FULL_STUDY_FRAMES = 120
 const MIN_FULL_STUDY_FRAMES = 90
+/** Longer videos are not refused; they need explicit user approval before parsing. */
+const LONG_VIDEO_SECONDS = 60 * 60
 const FRAME_WIDTH = 1600
 /** Bump when frame resolution or encoding changes so old cached JPEGs are not reused. */
 const FRAME_CACHE_TAG = 'w1600q2'
@@ -1726,6 +1728,80 @@ export function planStudyCoverage(input, duration, targetFrames) {
   }
 }
 
+/** Count frames and calls for the normal paginated plan without touching media. */
+function estimatePagedCoverage(input, total) {
+  const framesPerCall = clamp(Number(input.maxFrames ?? 12) || 12, 1, MAX_FRAMES_PER_CALL)
+  let start = clamp(Number(input.start ?? 0) || 0, 0, Math.max(0, total - 0.05))
+  let frames = 0
+  let calls = 0
+  for (let guard = 0; guard < 10_000; guard += 1) {
+    const plan = planCoverage({ ...input, start }, total)
+    frames += plan.times.length
+    calls += 1
+    if (plan.complete || plan.nextStart === null) break
+    start = plan.nextStart
+  }
+  return { frames, calls, framesPerCall }
+}
+
+/**
+ * Estimate what a parse would return without extracting frames, transcribing,
+ * downloading images, or modifying the library. Long or unknown-duration media
+ * keeps `requiresConfirmation` true until the caller passes acceptLongVideo.
+ */
+export function buildVideoProbe(input, info) {
+  const kind = info.type ?? 'unknown'
+  const rawDuration = Number(info.duration ?? 0)
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0
+  const media = kind === 'video' || kind === 'audio'
+  const unknownDuration = media && duration === 0
+  const longVideo = duration > LONG_VIDEO_SECONDS
+  const imageCountValue = Number(info.imageCount ?? 0)
+  const imageCount =
+    Number.isFinite(imageCountValue) && imageCountValue > 0
+      ? Math.round(imageCountValue)
+      : Array.isArray(info.imageSources)
+        ? info.imageSources.length
+        : 0
+  const probe = {
+    kind,
+    durationSeconds: Number(duration.toFixed(1)),
+    durationLabel: duration > 0 ? fmtTime(duration) : '',
+    longVideo,
+    requiresConfirmation: media && (longVideo || unknownDuration) && input.acceptLongVideo !== true,
+  }
+  if (imageCount > 0) probe.imageCount = imageCount
+  if (kind === 'video' && duration > 0) {
+    const study = planStudyCoverage(input, duration, input.targetFrames)
+    const paged = estimatePagedCoverage(input, duration)
+    probe.fullStudyFrames = study.times.length
+    probe.fullStudyIntervalSeconds = Number(study.interval.toFixed(2))
+    probe.pagedFramesTotal = paged.frames
+    probe.pagedFramesPerCall = paged.framesPerCall
+    probe.pagedCalls = paged.calls
+    probe.audioMinutes = Number((duration / 60).toFixed(1))
+  } else if (kind === 'audio' && duration > 0) {
+    probe.audioMinutes = Number((duration / 60).toFixed(1))
+  }
+  return probe
+}
+
+/** Drop content the user has not agreed to pay for yet; keep identity and duration. */
+function minimizeProbeInfo(info) {
+  info.description = ''
+  info.tags = []
+  info.stats = { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, coins: 0, danmaku: 0 }
+  info.comments = []
+  info.danmaku = []
+  info.subtitle = ''
+  info.transcript = ''
+  info.music = ''
+  info.frames = []
+  delete info.speech
+  delete info.library
+  delete info.progress
+}
+
 /**
  * Extract frames at the requested timestamps from a remote video without
  * downloading the whole file. Frames are written into `frameDir` and kept.
@@ -1904,6 +1980,37 @@ export function renderValue(info) {
   if (info.tags.length > 0) lines.push(`标签：${info.tags.join(' / ')}`)
   if (info.music !== undefined && info.music !== '') lines.push(`配乐：${info.music}`)
   lines.push(`链接：${info.url}`)
+  if (info.probe !== undefined) {
+    const probe = info.probe
+    lines.push('', '【时长与消耗探测】本次只探测，没有抽帧、转写、下载图片或写入视频库。')
+    if (probe.kind === 'note' || probe.kind === 'image') {
+      lines.push(`图文笔记：约 ${probe.imageCount ?? 0} 张图片；本次没有下载图片。`)
+    } else if (probe.kind === 'video' && probe.durationSeconds > 0) {
+      lines.push(`视频时长：${probe.durationLabel}${probe.longVideo ? '（超过 60 分钟）' : ''}。`)
+      lines.push(
+        `完整学习方案：约 ${probe.fullStudyFrames} 帧，平均每 ${probe.fullStudyIntervalSeconds} 秒一帧；` +
+          `普通分页约 ${probe.pagedFramesTotal} 帧，每次最多 ${probe.pagedFramesPerCall} 帧，约 ${probe.pagedCalls} 次调用。`,
+      )
+      if (probe.audioMinutes > 0) {
+        lines.push(`如开启转写：音频约 ${probe.audioMinutes} 分钟，由所配置的语音识别服务计费。`)
+      }
+    } else if (probe.kind === 'audio' && probe.durationSeconds > 0) {
+      lines.push(`纯音频时长：${probe.durationLabel}；没有画面，完整解析主要依赖转写。`)
+      if (probe.audioMinutes > 0) lines.push(`如开启转写：音频约 ${probe.audioMinutes} 分钟，由所配置的语音识别服务计费。`)
+    } else if (probe.kind === 'page') {
+      lines.push('这个链接没有可直接解析的视频或图文内容。')
+    } else {
+      lines.push('没有探测到可用的视频时长；开始解析前需要用户确认。')
+    }
+    if (probe.requiresConfirmation) {
+      lines.push(
+        '尚未得到用户对长视频消耗的同意，不能开始解析。请把时长、预计帧数和可能的转写音频分钟数告诉用户；' +
+          '用户明确同意后，再调用 watch_video 并传 acceptLongVideo=true。',
+      )
+    } else if (probe.kind === 'video' || probe.kind === 'audio' || probe.kind === 'note' || probe.kind === 'image') {
+      lines.push('用户确认要解析后，再调用 watch_video（不要传 probeOnly）。')
+    }
+  }
   if (info.progress !== undefined) {
     const progress = info.progress
     const total = progress.videoDuration > 0 ? fmtTime(progress.videoDuration) : '未知'
@@ -1948,7 +2055,7 @@ export function renderValue(info) {
   }
   if (info.subtitle !== '') {
     lines.push('', '字幕：', info.subtitle)
-  } else if (type === 'video' && (info.progress === undefined || info.progress.from === 0)) {
+  } else if (info.probe === undefined && type === 'video' && (info.progress === undefined || info.progress.from === 0)) {
     lines.push('', '字幕：这个视频没有可读取的字幕（平台需要登录或视频本身没有）')
   }
   if (info.transcript !== undefined && info.transcript !== '') {
@@ -1958,7 +2065,13 @@ export function renderValue(info) {
     lines.push('', '限制与提示：')
     for (const note of info.notes) lines.push(`- ${note}`)
   }
-  if (type === 'note') {
+  if (info.probe !== undefined) {
+    lines.push(
+      '',
+      '本次只是探测，没有观看视频画面，也没有读取旁白或图片内容；不要据此总结视频内容。' +
+        '只向用户说明时长、预计画面数量和可能的转写消耗，等待用户决定下一步。',
+    )
+  } else if (type === 'note') {
     lines.push(
       '',
       '这是图文笔记，不是视频。下面按原帖顺序返回全部图片，请直接阅读图片里的文字和画面，不要把它当作抽帧视频。',
@@ -2021,11 +2134,12 @@ export async function watchVideo(
   try {
     target = await resolveTargetDetailed(input.url, signal, { trace })
     stage = '读取元数据'
+    const probeOnly = input.probeOnly === true
     const continuation = Number(input.start ?? 0) > 0.05
     const options = {
-      comments: input.comments !== false && !continuation,
-      danmaku: input.danmaku === true && !continuation,
-      subtitles: input.subtitles !== false && !continuation,
+      comments: !probeOnly && input.comments !== false && !continuation,
+      danmaku: !probeOnly && input.danmaku === true && !continuation,
+      subtitles: !probeOnly && input.subtitles !== false && !continuation,
       cookies,
     }
     const notes = []
@@ -2033,6 +2147,38 @@ export async function watchVideo(
     info.type = info.type ?? 'video'
     target.type = info.type
     info.notes = [...(info.notes ?? []), ...notes]
+
+    if (
+      info.type !== 'note' &&
+      info.type !== 'image' &&
+      !(Number(info.duration) > 0) &&
+      info.videoUrl !== undefined &&
+      info.videoUrl !== ''
+    ) {
+      stage = '探测时长'
+      const probed = await ffprobeDuration(info.videoUrl, info.videoHeaders ?? {}, ffmpegPath, signal)
+      if (probed > 0) info.duration = probed
+    }
+
+    const mediaInfo = info.type === 'video' || info.type === 'audio'
+    const longOrUnknown =
+      mediaInfo && (!(Number(info.duration) > 0) || Number(info.duration) > LONG_VIDEO_SECONDS)
+    if (probeOnly || (longOrUnknown && input.acceptLongVideo !== true)) {
+      stage = '生成时长与消耗探测'
+      info.probe = buildVideoProbe(input, info)
+      minimizeProbeInfo(info)
+      if (probeOnly) {
+        info.notes.push(
+          '这是只探测调用：已读取类型、时长和预计消耗，没有抽帧、转写、下载图片或写入视频库。把时长、预计帧数和可能的转写音频分钟数告诉用户，由用户决定是否正式解析。',
+        )
+      }
+      if (info.probe.requiresConfirmation) {
+        info.notes.push(
+          '这个视频超过 60 分钟，或未能确定时长；本次没有开始解析。请先得到用户的明确同意，再调用 watch_video 并传 acceptLongVideo=true，不要替用户默认同意；即使只想先看一个较短的时间段，也需要确认后再传这个参数。',
+        )
+      }
+      return info
+    }
 
     if (info.type === 'note' || info.type === 'image') {
       stage = '读取图文图片'
@@ -2048,12 +2194,6 @@ export async function watchVideo(
       stage = '保存记录'
       info.library = await writeVideoMeta(target, info)
       return info
-    }
-
-    if (!(Number(info.duration) > 0) && info.videoUrl !== undefined && info.videoUrl !== '') {
-      stage = '探测时长'
-      const probed = await ffprobeDuration(info.videoUrl, info.videoHeaders ?? {}, ffmpegPath, signal)
-      if (probed > 0) info.duration = probed
     }
 
     const study = input.fullStudy === true && (info.type === 'video' || info.type === 'audio')

@@ -16,6 +16,8 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 - Reads titles, authors, durations, descriptions, stats, hot comments, subtitles, and danmaku when the platform makes them available.
 - Samples real frames in chronological order for vision-capable models, at up to 1600px wide.
 - Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips).
+- Probe before spending: `watch_video({url, probeOnly: true})` reads only basic info, media type, duration, and a consumption estimate (full-study frames, pagination batches, and transcription audio minutes). It does not extract frames, download images, transcribe, return descriptions/comments/subtitles, or write to the video library. Parse only after the user confirms.
+- Long videos are not rejected: videos over 60 minutes, or with an unknown duration, return only the probe estimate until the user explicitly agrees. After agreement, pass `acceptLongVideo: true` to parse. A single `fullStudy` call still covers the timeline with roughly 90–120 frames; use pagination or segments for finer coverage, which costs more calls.
 - When a speech-to-text provider is configured, narration is transcribed with timestamps and cached in 60-second chunks.
 - Pasting a Douyin share message turns its link into a clickable video chip and folds the caption into DSH's native quote style.
 
@@ -43,7 +45,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.2/dsh-video-mode-1.9.2.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.10.0/dsh-video-mode-1.10.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -54,7 +56,11 @@ Restart DSH completely, then switch the mode selector under the composer to **Vi
 
 1. Switch to Video mode.
 2. Paste a video link or a Douyin share message.
-3. For a tutorial, ask:
+3. To check length and cost first, ask:
+
+   > Tell me how long this video is, how many frames a full pass would use, and how many minutes of audio would be transcribed before I decide whether to parse it.
+
+   Once you have confirmed, for a tutorial ask:
 
    > Watch this tutorial, turn it into a step-by-step plan, and tell me what I need first. Do not start changing anything yet.
 
@@ -66,7 +72,9 @@ The intended flow inside the agent is:
 
 ```text
 Pasted link
-  → watch_video (tutorials: fullStudy: true, transcribe: true)
+  → watch_video({url, probeOnly: true}): inspect type, duration, and the consumption estimate
+  → user decides whether to parse (videos over 60 minutes require explicit agreement)
+  → watch_video (tutorials: fullStudy: true, transcribe: true; over 60 minutes also acceptLongVideo: true)
   → save a structured plan in the video library
   → inspect the current environment and show an execution plan
   → user confirms
@@ -126,7 +134,7 @@ There are no runtime JS dependencies to install. The test suite uses only Node b
 npm test
 ```
 
-Coverage includes library path validation/migration, settings validation, pagination and full-study planning, structured tutorial progress, local command discovery, and client-side paste conversion.
+Coverage includes library path validation/migration, settings validation, pagination and full-study planning, duration probing and long-video confirmation, structured tutorial progress, local command discovery, and client-side paste conversion.
 
 ## License
 
