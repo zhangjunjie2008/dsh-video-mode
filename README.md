@@ -20,7 +20,7 @@
 - 费用估算：在「设置 → 视频模式 → 费用估算」填写当前模型输入单价（元/百万 token）和语音转写单价（元/分钟）后，探测结果会给出标准/普通分页/精细/高效各方案的预计 token 与金额，以及语音转写另计费用；未填单价时只显示 token 估算。金额仅供参考，不含模型后续回复和多轮上下文重发，实际以平台账单为准。
 - 超过 60 分钟的视频不是不能解析：未得到用户明确同意时只返回探测结果；用户同意后传 `acceptLongVideo: true` 即可解析。单次 `fullStudy` 仍按约 90–120 帧覆盖时间轴，更细的覆盖可改用分页或分段，并会增加消耗。
 - 输入框左下角的 **解析等级** 菜单（仅视频模式显示）：**自动** 先探测再按需解析；**标准** 单次覆盖全片（约 90–120 帧）；**精细** 分段高密度解析，目标约 300 帧、每段最多 20 帧，多次调用直到覆盖全片，消耗明显更多；**高效** 最省 token——低分辨率（640px）候选帧按画面变化去重，只保留真正不同的画面（最多约 40 帧，有字幕或已开启旁白转写时只留约 16 张锚点），有字幕或已开启旁白转写时以文本为主，本机有 OCR 引擎时还会把画面文字抽成文本；需要细节时再按时间段高清重看。选择会保存为默认值，每次 `watch_video` 调用自动生效。
-- 配置了语音识别服务后，可以按 60 秒一段转写旁白，带时间戳与画面对照，并缓存已转写片段。
+- 开启语音识别后（见下文「开启语音转写」），可以按 60 秒一段转写旁白，带时间戳与画面对照，并缓存已转写片段。
 - 抖音分享文案粘贴后，视频链接会变成可点击的引用芯片，正文自动折叠为 DSH 的「抖音文案」引用块；普通链接或自己写的说明不会被强制折叠。
 
 ### 把教程变成可执行计划
@@ -39,7 +39,7 @@
 在「设置 → 视频模式」中可以：
 
 - 扫码登录哔哩哔哩，或用浏览器辅助扫码登录抖音；
-- 选择语音识别 Provider、转写策略、每批画面数和看片密度；
+- 开启或选择语音识别 Provider、转写策略、每批画面数和看片密度；未检测到语音服务时，设置页会直接给出开启步骤；
 - 管理视频库目录，支持仅切换目录或迁移并复制现有帧、转写和笔记；
 - 清理帧缓存或转写（不会删除笔记），以及导出全部笔记；
 - 查看可选的 `agent-desktop` 状态和执行只读快照测试。
@@ -53,12 +53,26 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.13.1/dsh-video-mode-1.13.1.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.14.0/dsh-video-mode-1.14.0.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
 
 安装后完整重启 DSH，在输入框下方的模式选择器中切换到 **视频模式**。
+
+### 开启语音转写（旁白转写）
+
+语音识别服务**没有随视频模式自动捆绑**，需要先在 DSH 中启用一个提供 `speechToText` 服务的插件。最省事的是 DSH 自带的官方实验性插件「语音输入」：
+
+1. 打开左侧「插件」→「实验性」→「语音输入」→ 打开「启用插件」。
+2. 选择识别方式：
+   - **DeepSeek 云端识别**：需要登录 DeepSeek 账号（「设置 → 账号与余额」），或配置 `DEEPSEEK_API_KEY`；音频会发送到 DeepSeek 语音识别 API，可能按音频时长计费。
+   - **本地 SenseVoice**：不需要云端账号，但要先按「语音输入」插件设置页的提示下载模型。
+3. 完整重启 DSH。
+4. 打开「设置 → 视频模式 → 观看与转写」：
+   - 「语音识别 Provider」选「自动」或具体的识别服务；能选到服务才说明 DSH 已识别到它。
+   - 「旁白转写」想稳定转写教程、口播的旁白请选「总是」；「自动兜底」只在没有可用画面时才转写，普通视频默认不会转写。也可以在对话里直接说“把旁白转写出来”，让 Agent 只为本次调用开启转写。
+5. 如果这里一直提示“未检测到语音识别服务”，优先检查「语音输入」是否真的启用、是否完整重启 DSH。视频模式本身不安装语音插件；任何提供 `speechToText` 服务的 DSH 插件都可以被它使用。
 
 ## 开始使用
 
@@ -100,7 +114,7 @@ Agent 的内部流程是：
 | 组件 | 用途 | 是否内置 |
 |---|---|---|
 | FFmpeg / ffprobe | 抽帧、提取音频、探测时长 | 否，需自行安装并加入 `PATH` |
-| 语音识别 Provider | 旁白转写 | 否，需在 DSH 中配置可用的 `speechToText` 服务 |
+| 语音识别 Provider | 旁白转写 | 否，在 DSH 左侧「插件 → 实验性 → 语音输入」中启用（或安装其他提供 `speechToText` 服务的插件），详见「开启语音转写」 |
 | Edge / Chrome | 浏览器辅助的抖音扫码登录 | 否，使用本机已安装的浏览器 |
 | `dsh-ego-browser` | 网页自动化 `ego_*` 工具 | 否，作为 DSH 插件单独安装 |
 | `agent-desktop` | 原生桌面操作 MCP | 否，单独安装 |
@@ -110,8 +124,10 @@ Agent 的内部流程是：
 默认命令是 `agent-desktop`。也可以把二进制路径写到环境变量 `DSH_VIDEO_MODE_AGENT_DESKTOP`（或 `AGENT_DESKTOP_BIN`）：
 
 ```powershell
-$env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-win32-x64.exe'
+$env:DSH_VIDEO_MODE_AGENT_DESKTOP = "$env:USERPROFILE\.dsh\agent-desktop\agent-desktop-win32-x64.exe"
 ```
+
+Windows 上建议把可执行文件放在普通用户目录，例如 `%USERPROFILE%\.dsh\agent-desktop\`。如果它位于被沙箱标记为低完整性的工作区目录（某些 E: 工作区会这样），Windows 会以低完整性运行它：列窗口可能正常，但创建交互锁时会报 `lease_directory_untrusted` / `拒绝访问`，看起来像“需要管理员”。这只是程序运行位置的问题，不需要管理员权限；把可执行文件放到普通用户目录并完整重启 DSH 即可。
 
 没有安装或找不到它时，插件会跳过桌面工具，设置页会显示不可用；不影响看视频和笔记功能。
 
@@ -132,9 +148,9 @@ $env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-wi
 - 不绕过验证码、访问控制或平台风控；不保证所有平台的接口长期稳定。
 - 抖音的部分媒体地址可能因登录状态、平台限制或防盗链返回 403。插件会尝试备用播放地址并明确报告失败，不会绕过限制或编造未看到的画面。
 - 目前没有 n8n、Dify、Coze 等平台的专用 API 适配器；这类任务通过浏览器、CLI、导入文件等通用工具完成。
-- YouTube 等站点只做通用页面元数据抓取，不能保证抽帧。无可用语音识别服务时，`transcribe` 会报告未完成。
+- YouTube 等站点只做通用页面元数据抓取，不能保证抽帧。无可用语音识别服务时，`transcribe` 会报告未完成并提示开启步骤。
 - 主要在 **Windows + DSH 0.4.0-rc.1** 上开发和验证；macOS/Linux 的路径和浏览器候选已有代码支持，但未完整实测。
-- `agent-desktop` 的可用性受系统权限影响。Windows 上如出现 `lease_directory_untrusted` 或权限错误，需统一以管理员身份运行或按它自己的文档处理，插件不会尝试绕过锁。
+- `agent-desktop` 普通权限即可操作普通程序窗口，不要求管理员；只有目标程序本身以管理员运行时才需要相同权限（不要混用标准/管理员）。若可执行文件位于被沙箱标记为低完整性的工作区目录，Windows 会以低完整性启动它，导致创建 `%ProgramData%\agent-desktop\<SID>\interaction.lock` 时报告 `lease_directory_untrusted` / `拒绝访问`；请把它放到普通用户目录（如 `%USERPROFILE%\.dsh\agent-desktop\`）并完整重启 DSH。插件默认把状态目录隔离到 `~/.dsh-agent-desktop`（可用 `AGENT_DESKTOP_HOME` 覆盖），避免其它工具（如沙箱）改过的 `~/.agent-desktop` ACL 导致 `private file DACL grants an untrusted principal`；设置页的“测试快照”会优先选择非 DSH 窗口，避免 DSH 自身 Electron 窗口的可访问性树拖慢或误报。
 
 ## 开发与测试
 

@@ -20,7 +20,7 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 - Cost estimate: after filling in the current model's input price (CNY per million tokens) and the speech transcription price (CNY per minute) under Settings → Video mode → Cost estimate, probes include estimated tokens and amounts for the Standard, paginated, Dense, and Efficient plans plus the optional speech cost. With no prices set, only token estimates are shown. Amounts are estimates only and exclude model replies and repeated context in later turns; the provider's bill is authoritative.
 - Long videos are not rejected: videos over 60 minutes, or with an unknown duration, return only the probe estimate until the user explicitly agrees. After agreement, pass `acceptLongVideo: true` to parse. A single `fullStudy` call still covers the timeline with roughly 90–120 frames; use pagination or segments for finer coverage, which costs more calls.
 - The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames); **Dense** parses in high-density segments, about 300 frames at most 20 per call, continuing until the whole video is covered, at a noticeably higher cost; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles or explicitly enabled transcription carry the content), text-first when subtitles or enabled transcription exist, and OCR of on-screen text when an OCR engine is installed; re-view details in high resolution on demand. The choice is saved as the default for every `watch_video` call.
-- When a speech-to-text provider is configured, narration is transcribed with timestamps and cached in 60-second chunks.
+- After speech recognition is enabled (see “Enable narration transcription” below), narration is transcribed with timestamps and cached in 60-second chunks.
 - Pasting a Douyin share message turns its link into a clickable video chip and folds the caption into DSH's native quote style.
 
 ### Turn tutorials into execution plans
@@ -36,7 +36,7 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 
 ### Settings page
 
-Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, choose a speech provider and viewing preferences, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics.
+Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, enable or choose a speech provider and viewing preferences, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
 
 ## Installation
 
@@ -47,12 +47,26 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.13.1/dsh-video-mode-1.13.1.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.14.0/dsh-video-mode-1.14.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
 
 Restart DSH completely, then switch the mode selector under the composer to **Video mode**.
+
+### Enable narration transcription
+
+Speech recognition is **not bundled with Video mode**. You first need a DSH plugin that provides the `speechToText` service. The simplest option is DSH's own experimental **Voice input** plugin:
+
+1. Open **Plugins → Experimental → Voice input** and turn on **Enable plugin**.
+2. Pick a recognizer:
+   - **DeepSeek cloud recognition** needs a DeepSeek account sign-in (**Settings → Account and balance**) or `DEEPSEEK_API_KEY` configured. Audio is sent to DeepSeek's speech recognition API and may be billed by duration.
+   - **Local SenseVoice** needs no cloud account, but you must download the model from the Voice input plugin's settings as instructed.
+3. Restart DSH completely.
+4. Open **Settings → Video mode → Watching and transcription**:
+   - Leave **Speech provider** on **Automatic**, or choose a specific recognizer. Seeing a recognizer here means DSH has loaded it.
+   - For reliable narration transcription of tutorials and talking-head videos, set **Narration transcription** to **Always**. **Automatic fallback** transcribes only when no usable frames are available, so ordinary videos are not transcribed by default. You can also ask the agent in chat to transcribe the narration for a single call.
+5. If this area keeps saying “No speech recognition service detected”, first check that Voice input is actually enabled and that DSH was fully restarted. Video mode does not install speech plugins; any DSH plugin that provides `speechToText` can be used.
 
 ## Quick start
 
@@ -94,7 +108,7 @@ Which operation tools are used depends on what is installed in the current DSH p
 | Component | Purpose | Bundled? |
 |---|---|---|
 | FFmpeg / ffprobe | Frame extraction, audio extraction, duration probing | No — install and put on `PATH` |
-| Speech-to-text provider | Narration transcription | No — configure a `speechToText` service in DSH |
+| Speech-to-text provider | Narration transcription | No — enable it under **Plugins → Experimental → Voice input**, or install another plugin that provides `speechToText`; see “Enable narration transcription” |
 | Edge / Chrome | Browser-assisted Douyin sign-in | No — uses a locally installed browser |
 | `dsh-ego-browser` | Browser automation tools | No — separate DSH plugin |
 | `agent-desktop` | Native desktop MCP | No — install separately |
@@ -102,8 +116,10 @@ Which operation tools are used depends on what is installed in the current DSH p
 To configure Agent Desktop, put its binary on `PATH` or set `DSH_VIDEO_MODE_AGENT_DESKTOP` (or `AGENT_DESKTOP_BIN`):
 
 ```powershell
-$env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-win32-x64.exe'
+$env:DSH_VIDEO_MODE_AGENT_DESKTOP = "$env:USERPROFILE\.dsh\agent-desktop\agent-desktop-win32-x64.exe"
 ```
+
+On Windows, keep the executable in a normal user directory, such as `%USERPROFILE%\.dsh\agent-desktop\`. If it lives in a workspace folder that is marked low integrity by a sandbox (some E: workspaces are), Windows starts it at low integrity: listing windows may work, but creating its interaction lock fails with `lease_directory_untrusted` / access denied, which looks like “needs administrator”. It is about where the executable lives, not elevation; move it to a normal user directory and fully restart DSH.
 
 If it is missing, desktop tools are skipped and the settings page reports them unavailable; video watching and notes continue to work.
 
@@ -124,9 +140,9 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - The plugin does not bypass CAPTCHAs, access controls, or platform protections, and does not guarantee long-term stability of unofficial platform endpoints.
 - Some Douyin media URLs return 403 because of login state, platform restrictions, or hotlink protection. The plugin tries fallback playback URLs and reports failure clearly; it does not bypass restrictions or invent unseen content.
 - Dedicated API adapters for n8n, Dify, Coze, and similar workflow platforms are not included; those tasks use general browser, CLI, or import-file workflows.
-- YouTube and other sites only have a generic metadata fallback. Without a speech provider, `transcribe` reports that transcription did not complete.
+- YouTube and other sites only have a generic metadata fallback. Without a speech provider, `transcribe` reports that transcription did not complete and how to enable one.
 - Developed and verified mainly on **Windows with DSH 0.4.0-rc.1**. macOS/Linux path and browser candidates exist in code but are not fully tested.
-- Agent Desktop availability depends on system permissions. On Windows, an `lease_directory_untrusted` or similar permission failure must be resolved by running consistently with the right privileges or following Agent Desktop's own documentation.
+- Agent Desktop works at standard user privileges for ordinary windows; administrator is only needed when the target app itself runs elevated (do not mix privilege levels). If the executable sits in a workspace folder marked low integrity by a sandbox, Windows starts it at low integrity and creating `%ProgramData%\agent-desktop\<SID>\interaction.lock` fails with `lease_directory_untrusted` / access denied; put it in a normal user directory such as `%USERPROFILE%\.dsh\agent-desktop\` and fully restart DSH. The plugin isolates its state under `~/.dsh-agent-desktop` by default (override with `AGENT_DESKTOP_HOME`), avoiding `~/.agent-desktop` ACLs added by other tools (for example sandboxes) that cause `private file DACL grants an untrusted principal`. The settings snapshot test prefers a window other than DSH itself, so DSH's own Electron accessibility tree cannot make a working install look broken.
 
 ## Development
 

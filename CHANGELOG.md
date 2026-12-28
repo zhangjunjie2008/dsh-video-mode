@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0 — 2026-12-28
+
+- Isolated agent-desktop's state root for every plugin-spawned process: the MCP client row and the snapshot diagnostic now set `AGENT_DESKTOP_HOME` to a dedicated `~/.dsh-agent-desktop` directory (or the user's existing `AGENT_DESKTOP_HOME`). This avoids inheriting ACLs other tools (such as a Codex sandbox) may add to the shared `~/.agent-desktop`. It does not relocate the `%ProgramData%` interaction lock used by agent-desktop 1.3.1/1.4.1.
+- Corrected the permission troubleshooting: standard privileges are enough for ordinary windows. The observed `lease_directory_untrusted` / access denied came from launching agent-desktop from a workspace folder marked Low integrity (for example an E: workspace with sandbox labels); Windows then starts the executable at Low integrity, which cannot write the `%ProgramData%` lock. Install agent-desktop in a normal user directory (such as `%USERPROFILE%\.dsh\agent-desktop`) and restart DSH instead of running DSH as administrator. Updated the settings hint, persona and READMEs, and added tests for the dedicated state-root resolution and override.
+- The snapshot diagnostic no longer targets DSH's own Electron window: it prefers another visible window and allows 12 s for its accessibility tree. DSH's host window can take a minute and still return a thin Chromium tree, which made a working install look broken. Added a regression test for the selection.
+- Added clear speech setup guidance. When no `speechToText` service is exposed, Settings → Video mode now explains how to enable DSH's experimental **Voice input** plugin (or another provider), sign in to DeepSeek / set `DEEPSEEK_API_KEY` or download the local SenseVoice model, and set **Narration transcription** to **Always** for tutorials. The transcription description now clarifies that **Automatic fallback** only transcribes when no usable frames exist. READMEs gained a step-by-step “开启语音转写 / Enable narration transcription” section, and the video agent persona can answer “how do I turn on voice?” accurately.
+
 ## 1.13.1 — 2026-12-28
 
 - Added money estimates to the read-only probe. Fill in Settings → Video mode → Cost estimate with the current model's input price (CNY per million tokens) and the speech transcription price (CNY per minute), and `probe.cost` reports estimated tokens and costs for the Standard, paginated, Dense, and Efficient plans plus optional transcription cost. With no prices set, tokens are still shown and money fields stay null.

@@ -3,11 +3,36 @@
  * read-only status checks and one list-windows + snapshot smoke test.
  */
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, extname, isAbsolute, join } from 'node:path'
+import { homedir } from 'node:os'
 
 const ENV_NAMES = ['DSH_VIDEO_MODE_AGENT_DESKTOP', 'AGENT_DESKTOP_BIN']
+const HOME_ENV = 'AGENT_DESKTOP_HOME'
+const DEFAULT_STATE_DIRECTORY = '.dsh-agent-desktop'
 const FALLBACK_COMMAND = 'agent-desktop'
+
+/**
+ * State root handed to every agent-desktop child spawned by this plugin.
+ * Keeping one dedicated directory per plugin avoids inheriting the default
+ * `~/.agent-desktop` ACLs that unrelated tools (for example a Codex sandbox)
+ * may have added. It does not relocate agent-desktop's own ProgramData
+ * interaction lock.
+ */
+export function resolveAgentDesktopHome() {
+  const configured = typeof process.env[HOME_ENV] === 'string' ? process.env[HOME_ENV].trim() : ''
+  return configured !== '' ? configured : join(homedir(), DEFAULT_STATE_DIRECTORY)
+}
+
+function ensureAgentDesktopHome() {
+  const home = resolveAgentDesktopHome()
+  try {
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+  } catch {
+    /* agent-desktop will report a clear error if the directory is unusable */
+  }
+  return home
+}
 
 function onPath(command) {
   const directories = String(process.env.PATH ?? '').split(delimiter).filter(Boolean)
@@ -83,6 +108,7 @@ export async function agentDesktopStatus() {
     source: desktop.source,
     version: info.version,
     admin: await isAdministrator(),
+    stateHome: resolveAgentDesktopHome(),
   }
 }
 
@@ -182,6 +208,25 @@ function toolFailure(result) {
   return undefined
 }
 
+function isDesktopHostWindow(window) {
+  const app = String(window?.app_name ?? '').trim().toLowerCase()
+  const title = String(window?.title ?? '')
+  return app === 'deepseek harness.exe' || app === 'deepseek harness' || /DeepSeek Harness(?:\.exe)?\s*$/u.test(title)
+}
+
+/**
+ * Pick a window for the smoke test. DSH's own Electron window can have a very
+ * large or slow accessibility tree, and probing it would test the host rather
+ * than desktop automation. Prefer any other visible, non-minimized window.
+ */
+export function selectProbeWindow(windows, ownPid = process.pid) {
+  const candidates = Array.isArray(windows) ? windows : []
+  const visible = candidates.filter((window) =>
+    window?.visible === true && window?.minimized !== true && window?.accessible !== false)
+  const usable = visible.length > 0 ? visible : candidates.filter((window) => window?.accessible !== false)
+  return usable.find((window) => window?.pid !== ownPid && !isDesktopHostWindow(window)) ?? usable[0]
+}
+
 /**
  * Run one read-only smoke test with a short-lived MCP process. It never calls a
  * click, type, or other mutating tool.
@@ -199,7 +244,11 @@ export async function probeAgentDesktop() {
   let child
   let session
   try {
-    child = spawn(desktop.command, ['mcp'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    child = spawn(desktop.command, ['mcp'], {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, AGENT_DESKTOP_HOME: ensureAgentDesktopHome() },
+    })
     child.stderr.on('data', () => {})
     child.stdin.on('error', () => {})
     session = new McpSession(child)
@@ -213,7 +262,7 @@ export async function probeAgentDesktop() {
     const initialized = await session.send('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'dsh-video-mode-diagnostics', version: '1.13.1' },
+      clientInfo: { name: 'dsh-video-mode-diagnostics', version: '1.14.0' },
     })
     session.notify('notifications/initialized')
     version = initialized?.serverInfo?.version ?? ''
@@ -223,9 +272,7 @@ export async function probeAgentDesktop() {
     const windows = windowsResult?.structuredContent?.data ?? []
     const candidates = Array.isArray(windows) ? windows : []
     windowCount = candidates.length
-    const target =
-      candidates.find((window) => window?.visible === true && window?.minimized !== true && window?.accessible !== false) ??
-      candidates.find((window) => window?.accessible !== false)
+    const target = selectProbeWindow(candidates, process.pid)
     if (target === undefined) {
       return { ok: false, available: true, version, windows: candidates.length, message: '没有找到可测试的窗口' }
     }
@@ -233,9 +280,9 @@ export async function probeAgentDesktop() {
       'tools/call',
       {
         name: 'desktop_snapshot',
-        arguments: { window_id: target.id, interactive_only: true, compact: true, timeout_ms: 8000 },
+        arguments: { window_id: target.id, interactive_only: true, compact: true, timeout_ms: 12000 },
       },
-      16000,
+      20000,
     )
     const snapshotFailure = toolFailure(snapshot)
     if (snapshotFailure !== undefined) throw snapshotFailure

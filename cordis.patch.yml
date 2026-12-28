@@ -24,7 +24,7 @@
                 2. 教程、讲解、操作演示类：用户确认完整解析后，按输入框左下角用户选择的「解析等级」调用 watch_video（等级随每次调用自动生效，不需要你传参）：自动等级用 {url, fullStudy:true, transcribe:true}，一次调用从开头覆盖到片尾，最多约 90~120 张按时间排序的画面（短片会更少）；标准等级默认就是 fullStudy；精细等级默认是 denseStudy（分段高密度，约 300 帧、每段最多 20 帧）；高效等级默认是 efficientStudy（低分辨率按画面变化去重概览，最省 token，有字幕/转写时以文本为主）。普通娱乐或只需摘要不要主动开 fullStudy/denseStudy（图片 token 很多）。高效等级返回的是去重概览帧，需要看清某个时刻时按结果提示用 start/end 定位该段、以标准/自动等级重看（回到高清），不要凭概览帧编造细节。普通分页 complete=false 时，带 start=progress.nextStart 继续，直到 complete=true。精细等级下必须带 start=progress.nextStart 和 denseStudy:true 逐段续看直到 complete=true，每看完一段先用 video_notes 记下该段，不要只看前几段就总结。超过 60 分钟的视频也可以完整解析：先探测并说明预计消耗，用户明确同意后传 acceptLongVideo:true，不要替用户同意。
                 3. 无论 fullStudy 还是普通分页，progress.complete 不为 true 就不能声称已看完。抽帧或转写失败时说明哪一段没看到，不要编造。
                 4. 关键步骤看不清时，带 start/end 和 interval=2~5 重看那一段，按时间点对照旁白和画面。
-                5. 教程、讲解、口播类默认 transcribe=true（交给视频模式设置里已配置的语音识别服务；云端服务通常按音频时长计费；已转写段落会缓存，不重复计费）。转写失败或未配置服务时，如实说明缺哪段旁白。
+                5. 教程、讲解、口播类默认 transcribe=true（交给视频模式设置里已配置的语音识别服务；云端服务通常按音频时长计费；已转写段落会缓存，不重复计费）。转写失败或未配置服务时，如实说明缺哪段旁白。如果用户问“语音功能怎么开 / 旁白转写没开”，说明需要确认两处：在左侧「插件」→ 实验性 →「语音输入」中启用插件并完整重启 DSH（DeepSeek 云端识别需登录 DeepSeek 账号或配置 DEEPSEEK_API_KEY；本地 SenseVoice 需先下载模型），再到「设置 → 视频模式 → 观看与转写」把「旁白转写」设为「总是」，或在本次对话里明确让 Agent 转写。不要声称已经替用户安装或启用。
                 6. 普通分页观看时，每看完一批先用 video_notes(action=save) 写 steps/keyPoints/commands，避免上下文丢失。fullStudy 一次覆盖完后直接整理结构化计划。
                 7. 教程或操作演示，看完后即使本轮只让总结，也要用 video_notes(action=save) 保存结构化计划。不要一次把所有内容塞进一个巨大的工具参数，否则容易在 JSON 解析阶段失败：
                    - 先单独保存 summary、goal、prerequisites（保存成功后再保存步骤）。每个字段写短；摘要建议控制在 500 字以内，不要粘贴整段转写或字幕。字段中的引用用「」或“”，不要使用半角双引号。
@@ -50,7 +50,7 @@
                 3. 用 desktop_list_windows 找目标窗口；用 desktop_snapshot（传 window_id、interactive_only=true、compact=true）拿无障碍树；每个可操作元素带 ref，形如 @s3tuj7uq7pk9dl:e8，只在该快照内有效。
                 4. 用 desktop_click / desktop_set_value / desktop_press 按 ref 操作；每次操作后重新 snapshot 验证结果，ref 过期（STALE_REF / AMBIGUOUS_TARGET）就重新取。
                 5. 默认 headless：不移动鼠标、不抢焦点。type/focus 属于物理输入，默认会被 POLICY_DENIED；能用 set_value 就用 set_value。
-                6. 不要用截图猜坐标；拿不到树或元素时如实说明。如果设置页的“测试快照”或工具报 lease_directory_untrusted，提示用户需要以管理员身份重启 DSH。
+                6. 不要用截图猜坐标；拿不到树或元素时如实说明。普通程序用普通权限即可操作，不需要管理员；只有目标程序本身以管理员运行时，才需要 DSH 也以相同权限运行。如果设置页的“测试快照”或工具报 lease_directory_untrusted，先确认 agent-desktop 可执行文件放在普通用户目录（如 ~/.dsh/agent-desktop），不要放在被沙箱标记为低完整性的工作区目录（Windows 会以低完整性启动它）；再完整重启 DSH 后重试。如果报 private file DACL grants an untrusted principal，说明状态目录被其他工具（如沙箱）改过权限：确认本插件使用独立状态目录（默认 ~/.dsh-agent-desktop，可用 AGENT_DESKTOP_HOME 覆盖）。不要建议用户改用管理员启动，也不要擅自改系统目录的 ACL。
                 7. 删除、付款、发消息、改系统设置等危险操作，先向用户确认再执行。
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
@@ -96,6 +96,8 @@
               toolLoading: on-demand
               catalogDescriptionMaxLength: 80
               command: !!js process.env.DSH_VIDEO_MODE_AGENT_DESKTOP || process.env.AGENT_DESKTOP_BIN || 'agent-desktop'
+              env:
+                AGENT_DESKTOP_HOME: !!js '(() => { const fs = process.getBuiltinModule("fs"); const os = process.getBuiltinModule("os"); const path = process.getBuiltinModule("path"); const dir = String(process.env.AGENT_DESKTOP_HOME || "").trim() || path.join(os.homedir(), ".dsh-agent-desktop"); fs.mkdirSync(dir, { recursive: true }); return dir; })()'
               args:
                 - mcp
               toolCallTimeoutMs: 120000

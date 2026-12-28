@@ -705,7 +705,7 @@ window.__ModuleLoader__.load({
       priceUnset: '未设置',
       priceHint: '金额只是参考估算：画面按 DeepSeek 视觉 token 规则、旁白文字约 200 token/分钟、每次调用另有少量文本开销计算；不含模型后续回复和多轮上下文重发，实际以所用模型和平台账单为准。',
       transcribe: '旁白转写',
-      transcribeDesc: '使用视频模式设置里已配置的语音识别服务，可能按音频时长计费；已转写片段会缓存。',
+      transcribeDesc: '想稳定转写旁白（教程、口播）请选「总是」；「自动兜底」只在没有可用画面时才转写。也可以在对话里明确让 Agent 转写。音频会交给所选语音服务，可能按时长计费；已转写片段会缓存。',
       transcribeOff: '关闭',
       transcribeAuto: '自动兜底',
       transcribeAlways: '总是',
@@ -716,8 +716,10 @@ window.__ModuleLoader__.load({
       subtitles: '尝试读取字幕',
       subtitlesDesc: '优先读取中文字幕；需要登录时使用已配置账号。',
       asrProvider: '语音识别 Provider',
-      asrProviderDesc: '自动会优先使用当前可用且已配置的识别服务。',
-      asrUnavailable: '语音识别服务未启用',
+      asrProviderDesc: '「自动」会优先使用已就绪的识别服务；若不可用，请选择一个具体服务，并确认已登录 DeepSeek 账号或配置好 DEEPSEEK_API_KEY。',
+      asrUnavailable: '未检测到语音识别服务',
+      asrSetup: '开启方法：在左侧「插件」→ 实验性 →「语音输入」中启用插件，然后完整重启 DSH。DeepSeek 云端识别需要登录 DeepSeek 账号或配置 DEEPSEEK_API_KEY；本地 SenseVoice 需要先下载模型。启用后回到这里选择 Provider。',
+      asrNotReady: '语音服务已加载，但还没有就绪的识别 Provider。请确认已登录 DeepSeek 账号或配置 DEEPSEEK_API_KEY；若使用本地 SenseVoice，请先下载模型。也可以选择具体的 Provider 后重试。',
       asrAuto: '自动',
       libraryTitle: '缓存与知识库',
       libraryDesc: '抽到的帧、图文图片、转写和笔记都保存在本地；可自定义视频库目录，清空缓存不会删除笔记。',
@@ -755,10 +757,10 @@ window.__ModuleLoader__.load({
       desktopEnabledDesc: '关闭后，Agent 无法调用 agent-desktop 的任何工具。',
       desktopStatus: 'agent-desktop',
       version: '版本',
-      adminLabel: '管理员权限',
+      adminLabel: '运行权限',
       adminYes: '已以管理员身份运行',
-      adminNo: '不是管理员身份运行',
-      adminHint: '如果快照失败并提示 lease_directory_untrusted，请以管理员身份重启 DSH。',
+      adminNo: '标准权限运行',
+      adminHint: '普通权限即可操作普通程序，不需要管理员；只有目标程序以管理员运行时才需要 DSH 同样提权。若快照失败并提示 lease_directory_untrusted，请确认 agent-desktop 位于普通用户目录（例如 %USERPROFILE%\\.dsh\\agent-desktop），不要放在被沙箱标记为低完整性的工作区目录；然后完整重启 DSH。不要混用标准/管理员权限。',
       programPath: '程序路径',
       available: '可用',
       unavailable: '未找到',
@@ -898,7 +900,7 @@ window.__ModuleLoader__.load({
       priceUnset: 'Not set',
       priceHint: 'Estimates only: images follow DeepSeek vision token accounting, narration text assumes about 200 tokens per minute, and each call adds a small text overhead. Model replies, note generation, and repeated context in later turns are excluded; your provider bill is authoritative.',
       transcribe: 'Narration transcription',
-      transcribeDesc: 'Uses the speech recognition service configured in video mode. That service may bill by audio duration; transcribed chunks are cached.',
+      transcribeDesc: 'To reliably transcribe narration (tutorials, talking-head videos), choose Always. Automatic fallback transcribes only when no usable frames are available. You can also ask the agent to transcribe in chat. Audio goes to the selected speech service, which may bill by duration; transcribed chunks are cached.',
       transcribeOff: 'Off',
       transcribeAuto: 'Automatic fallback',
       transcribeAlways: 'Always',
@@ -909,8 +911,10 @@ window.__ModuleLoader__.load({
       subtitles: 'Try to read subtitles',
       subtitlesDesc: 'Prefers Chinese subtitles and uses the configured account when sign-in is required.',
       asrProvider: 'Speech provider',
-      asrProviderDesc: 'Automatic uses the first available configured recognition service.',
-      asrUnavailable: 'Speech recognition is not enabled',
+      asrProviderDesc: 'Automatic prefers a ready recognition service. If none is available, choose a specific provider and make sure you are signed in to DeepSeek or have DEEPSEEK_API_KEY configured.',
+      asrUnavailable: 'No speech recognition service detected',
+      asrSetup: 'To turn it on: open Plugins → Experimental → Voice input and enable the plugin, then fully restart DSH. DeepSeek cloud recognition needs a DeepSeek account sign-in or DEEPSEEK_API_KEY; local SenseVoice needs its model downloaded first. After that, choose a provider here.',
+      asrNotReady: 'The speech service is loaded, but no recognition provider is ready. Check that you are signed in to DeepSeek or have DEEPSEEK_API_KEY configured; for local SenseVoice, download its model first. You can also pick a specific provider and retry.',
       asrAuto: 'Automatic',
       libraryTitle: 'Cache and knowledge',
       libraryDesc: 'Extracted frames, image post pictures, transcripts, and notes are stored locally. You can choose a custom library directory; clearing the cache keeps your notes.',
@@ -948,10 +952,10 @@ window.__ModuleLoader__.load({
       desktopEnabledDesc: 'When off, the agent cannot call any agent-desktop tool.',
       desktopStatus: 'agent-desktop',
       version: 'Version',
-      adminLabel: 'Administrator access',
+      adminLabel: 'Privileges',
       adminYes: 'Running as administrator',
-      adminNo: 'Not running as administrator',
-      adminHint: 'If a snapshot fails with lease_directory_untrusted, restart DSH as administrator.',
+      adminNo: 'Running with standard privileges',
+      adminHint: 'Standard privileges can operate ordinary apps; administrator is only needed when the target app itself runs elevated. If a snapshot fails with lease_directory_untrusted, make sure agent-desktop lives in a normal user directory (for example %USERPROFILE%\\.dsh\\agent-desktop), not in a workspace folder that Windows starts at low integrity, then fully restart DSH. Do not mix standard and elevated runs.',
       programPath: 'Program path',
       available: 'Available',
       unavailable: 'Not found',
@@ -1785,6 +1789,9 @@ window.__ModuleLoader__.load({
       function renderViewing() {
         const settings = snapshot.settings
         const speech = snapshot.speech
+        const speechProviders = Array.isArray(speech?.providers) ? speech.providers : []
+        const speechReady = speech?.available === true && speechProviders.some((provider) =>
+          ['ready', 'standby', 'waking'].includes(provider.phase ?? 'ready'))
         const providerOptions = [{ value: 'auto', label: t('asrAuto') }]
         const selection = speech?.selection
         const currentProvider =
@@ -1792,7 +1799,7 @@ window.__ModuleLoader__.load({
             ? selection.providerId
             : 'auto'
         if (speech?.available === true) {
-          for (const provider of speech.providers ?? []) {
+          for (const provider of speechProviders) {
             providerOptions.push({ value: provider.id, label: provider.name !== '' ? provider.name : provider.id })
           }
           if (currentProvider !== 'auto' && !providerOptions.some((option) => option.value === currentProvider)) {
@@ -1849,6 +1856,13 @@ window.__ModuleLoader__.load({
                 onChange: (value) => void changeAsrProvider(value),
               })
               : h('span', { className: 'dsh-vm-hint' }, t('asrUnavailable'))),
+          speech?.available !== true
+            ? h('div', { className: 'dsh-vm-banner warn', role: 'status' },
+              h('span', { className: 'dsh-vm-banner-text' }, t('asrSetup')))
+            : !speechReady
+              ? h('div', { className: 'dsh-vm-banner warn', role: 'status' },
+                h('span', { className: 'dsh-vm-banner-text' }, t('asrNotReady')))
+              : null,
           h(SettingsInfoRow, { label: t('comments'), description: t('commentsDesc') },
             h(SettingsSwitch, {
               checked: settings.comments,

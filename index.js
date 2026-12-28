@@ -14,7 +14,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.13.1'
+} from './watch-core.js?v=1.14.0'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-store.js'
 import { PARSE_LEVELS } from './settings-store.js'
 
