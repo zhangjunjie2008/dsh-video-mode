@@ -34,6 +34,12 @@
 - 标记 `done`、`blocked` 或 `skipped` 时必须填写 `result`，强制记录实际验收证据或失败原因。
 - 以后说“按那个视频做”时，Agent 会先读回完整计划，再检查本机环境、展示计划、逐步执行并验证。
 
+### 交付文件卡片
+
+- 教程执行后生成的文件（APK、源码包、图片、README、文档等）可以用 DSH 原生的 `present` 交付：每个文件显示为卡片，包含文件名、一句说明，以及打开/定位按钮，不再只是正文里的一行路径。
+- 导出笔记：直接说“把视频笔记导出成文件”，Agent 会调用 `video_notes(action=export)` 生成合并的 Markdown，再用 `present` 展示；设置页的“导出笔记”仍然可用。
+- 文件卡片记录的是文件路径，不复制内容。请保留源文件在原位，移动或删除后卡片将无法打开。
+
 ### 设置页
 
 在「设置 → 视频模式」中可以：
@@ -53,7 +59,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.14.0/dsh-video-mode-1.14.0.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.15.0/dsh-video-mode-1.15.0.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
@@ -90,6 +96,10 @@ dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh
 
    > 按这个教程帮我搭建，先检查我的环境。
 
+   完成时可以再补一句：
+
+   > 把生成的 APK、源码包和 README 用文件卡片发给我，让我知道每个文件在哪。
+
 Agent 的内部流程是：
 
 ```text
@@ -101,6 +111,7 @@ Agent 的内部流程是：
   → 检查当前环境并给出执行计划
   → 用户确认
   → 逐步操作、验证、更新进度
+  → 用 present 交付生成的文件（APK、压缩包、README 等）
 ```
 
 使用的操作工具取决于当前 DSH 已安装的插件：

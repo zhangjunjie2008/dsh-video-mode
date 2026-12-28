@@ -34,6 +34,12 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 - Marking a step `done`, `blocked`, or `skipped` requires a non-empty `result` with actual verification evidence or a reason.
 - “Do what that video showed” starts by reading the saved plan, checking the environment, showing the plan to the user, and then executing and verifying step by step.
 
+### Deliverable file cards
+
+- Files produced after following a tutorial (APK, source archive, images, README, documents) can be delivered with DSH's native `present` tool. Each file appears as a card with its name, a one-line description, and open/reveal controls, instead of only a path in the reply.
+- To export notes, say “export the video notes as a file”. The agent calls `video_notes(action=export)` to merge all notes into one Markdown file, then uses `present` to show it. The settings-page export remains available.
+- Cards record file paths rather than copying contents. Keep source files in place; a moved or deleted file cannot be opened from its card.
+
 ### Settings page
 
 Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, enable or choose a speech provider and viewing preferences, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
@@ -47,7 +53,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.14.0/dsh-video-mode-1.14.0.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.15.0/dsh-video-mode-1.15.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -84,6 +90,10 @@ Speech recognition is **not bundled with Video mode**. You first need a DSH plug
 
    > Follow this tutorial and set it up for me. Check my environment first.
 
+   When it is done, add:
+
+   > Send me the generated APK, source archive, and README as file cards so I can see where each file is.
+
 The intended flow inside the agent is:
 
 ```text
@@ -95,6 +105,7 @@ Pasted link
   → inspect the current environment and show an execution plan
   → user confirms
   → act, verify, and update progress step by step
+  → deliver generated files with present (APK, archive, README, and so on)
 ```
 
 Which operation tools are used depends on what is installed in the current DSH profile:

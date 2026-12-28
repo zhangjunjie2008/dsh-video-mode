@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.0 — 2026-12-28
+
+- Added native deliverable file cards for tutorial output. The video persona now calls DSH's `present` tool after execution and for generated files (APK, source archive, images, README, documents), so users see cards with the file name, a short description, and open/reveal controls instead of only a path in the reply.
+- Added `video_notes(action="export")` so the video agent can merge all saved notes into one timestamped Markdown file and then present it as a deliverable. The export implementation moved to `notes-export.js` and is shared by the settings page and the tool.
+- Added README guidance and examples for exporting notes and delivering generated files, and added tests for the export helper.
+
 ## 1.14.0 — 2026-12-28
 
 - Isolated agent-desktop's state root for every plugin-spawned process: the MCP client row and the snapshot diagnostic now set `AGENT_DESKTOP_HOME` to a dedicated `~/.dsh-agent-desktop` directory (or the user's existing `AGENT_DESKTOP_HOME`). This avoids inheriting ACLs other tools (such as a Codex sandbox) may add to the shared `~/.agent-desktop`. It does not relocate the `%ProgramData%` interaction lock used by agent-desktop 1.3.1/1.4.1.

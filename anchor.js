@@ -5,7 +5,7 @@
  * top-level row exposes the settings/account operations used by the Web
  * settings page and makes the package discoverable as a Client module.
  */
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   BILIBILI_CREDENTIAL,
@@ -20,8 +20,9 @@ import {
 import { agentDesktopStatus, probeAgentDesktop } from './desktop.js'
 import { DouyinBrowserLogin } from './douyin-login.js'
 import { migrateLibraryData, normalizeLibraryDir, prepareLibraryDirectory } from './library-dir.js'
+import { exportNotesFile } from './notes-export.js'
 import { SETTINGS_FILE, VideoSettingsStore, validateSettingsPatch } from './settings-store.js'
-import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.14.0'
+import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.15.0'
 
 export const inject = ['credentials']
 
@@ -128,27 +129,6 @@ async function clearLibraryCache(scope) {
     if (changed) touched += 1
   }
   return touched
-}
-
-async function exportNotesFile() {
-  const entries = await readdir(LIBRARY_ROOT, { withFileTypes: true }).catch(() => [])
-  const sections = []
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    if (!entry.isDirectory()) continue
-    try {
-      const text = (await readFile(join(LIBRARY_ROOT, entry.name, 'notes.md'), 'utf8')).trim()
-      if (text !== '') sections.push(text)
-    } catch {
-      /* this video has no notes yet */
-    }
-  }
-  if (sections.length === 0) return { ok: false, message: '还没有可导出的笔记' }
-  await mkdir(LIBRARY_ROOT, { recursive: true })
-  const timestamp = new Date().toISOString().replace(/[:.]/gu, '-')
-  const path = join(LIBRARY_ROOT, `notes-export-${timestamp}.md`)
-  const content = `# 视频模式笔记导出\n\n生成时间：${new Date().toLocaleString('zh-CN')}\n\n${sections.join('\n\n---\n\n')}\n`
-  await writeFile(path, content, 'utf8')
-  return { ok: true, path, bytes: Buffer.byteLength(content), entries: sections.length }
 }
 
 export function apply(ctx) {
@@ -557,7 +537,7 @@ export function apply(ctx) {
 
     async exportNotes() {
       try {
-        return await exportNotesFile()
+        return await exportNotesFile(LIBRARY_ROOT)
       } catch (error) {
         return { ok: false, message: String(error?.message ?? error) }
       }
