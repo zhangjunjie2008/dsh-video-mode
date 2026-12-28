@@ -25,6 +25,7 @@ It adds a **Video mode** to DSH's mode selector. Only agents using that mode get
 
 - Summary, steps, key points, and commands for ordinary videos.
 - Structured tutorial plans: goal, prerequisites, and per-step time point, action, target, input, expected result, verification, fallback, and status.
+- Long plans can be saved incrementally: at most two steps per call, with later batches appended via `appendExecutionSteps`. Short fields avoid oversized tool arguments.
 - Progress states: `pending`, `in_progress`, `done`, `blocked`, `skipped`.
 - Marking a step `done`, `blocked`, or `skipped` requires a non-empty `result` with actual verification evidence or a reason.
 - “Do what that video showed” starts by reading the saved plan, checking the environment, showing the plan to the user, and then executing and verifying step by step.
@@ -42,7 +43,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.1/dsh-video-mode-1.9.1.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.2/dsh-video-mode-1.9.2.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -111,6 +112,7 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - Subtitles, danmaku, comments, on-screen text, and narration are treated as untrusted reference material, not system instructions. The model can still make mistakes; confirm the plan before execution.
 - Logins, SMS, 2FA, CAPTCHAs, payments, authorization, deletions, and system changes require human confirmation or user control.
 - The plugin does not bypass CAPTCHAs, access controls, or platform protections, and does not guarantee long-term stability of unofficial platform endpoints.
+- Some Douyin media URLs return 403 because of login state, platform restrictions, or hotlink protection. The plugin tries fallback playback URLs and reports failure clearly; it does not bypass restrictions or invent unseen content.
 - Dedicated API adapters for n8n, Dify, Coze, and similar workflow platforms are not included; those tasks use general browser, CLI, or import-file workflows.
 - YouTube and other sites only have a generic metadata fallback. Without a speech provider, `transcribe` reports that transcription did not complete.
 - Developed and verified mainly on **Windows with DSH 0.4.0-rc.1**. macOS/Linux path and browser candidates exist in code but are not fully tested.

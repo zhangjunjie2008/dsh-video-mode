@@ -203,6 +203,74 @@ test('legacy notes and structured tutorial progress persist together', async (t)
   assert.equal(replanned.notes.executionSteps[1].status, 'blocked')
   assert.match(replanned.notes.executionSteps[0].expected, /verified/u)
 
+  const appended = await saveVideoNotes({
+    url,
+    executionSteps: [
+      {
+        id: 'test',
+        time: 40,
+        title: 'Run test',
+        action: 'Run the workflow test',
+        expected: 'HTTP 200 response',
+        verify: 'Check the response status',
+        fallback: 'Read the error log',
+      },
+    ],
+    appendExecutionSteps: true,
+  })
+  assert.deepEqual(
+    appended.notes.executionSteps.map((step) => step.id),
+    ['open', 'add', 'test'],
+  )
+  assert.equal(appended.notes.executionSteps[0].status, 'done')
+  assert.equal(appended.notes.executionSteps[1].status, 'blocked')
+  assert.equal(appended.notes.executionSteps[2].status, 'pending')
+  assert.equal(appended.notes.goal, 'Build a webhook workflow')
+  assert.equal(appended.planProgress.total, 3)
+
+  const appendedWithoutId = await saveVideoNotes({
+    url,
+    executionSteps: [{ time: 50, title: 'Clean up', action: 'Remove the test workflow' }],
+    appendExecutionSteps: true,
+  })
+  assert.equal(appendedWithoutId.notes.executionSteps.length, 4)
+  assert.equal(appendedWithoutId.notes.executionSteps[3].id, 'step-4')
+  assert.equal(appendedWithoutId.notes.executionSteps[3].status, 'pending')
+
+  await updateVideoStepProgress({ url, step: 3, status: 'done', result: 'Workflow test passed' })
+  const updatedStep = await saveVideoNotes({
+    url,
+    executionSteps: [
+      { id: 'test', time: 40, title: 'Run test', action: 'Run the workflow test with retries' },
+    ],
+    appendExecutionSteps: true,
+  })
+  assert.equal(updatedStep.notes.executionSteps.length, 4)
+  assert.equal(updatedStep.notes.executionSteps[2].status, 'pending')
+  assert.equal(updatedStep.notes.executionSteps[2].result, '')
+
+  await updateVideoStepProgress({ url, step: 3, status: 'done', result: 'Retry test passed' })
+  const preservedStep = await saveVideoNotes({
+    url,
+    executionSteps: [
+      { id: 'test', time: 40, title: 'Run test', action: 'Run the workflow test with retries' },
+    ],
+    appendExecutionSteps: true,
+  })
+  assert.equal(preservedStep.notes.executionSteps[2].status, 'done')
+  assert.equal(preservedStep.notes.executionSteps[2].result, 'Retry test passed')
+
+  await saveVideoNotes({ url, executionSteps: [] })
+  const generatedIds = await saveVideoNotes({
+    url,
+    executionSteps: [{ action: 'First generated step' }, { id: 'step-1', action: 'Explicit step' }],
+    appendExecutionSteps: true,
+  })
+  assert.deepEqual(
+    generatedIds.notes.executionSteps.map((step) => step.id),
+    ['step-2', 'step-1'],
+  )
+
   await assert.rejects(
     () =>
       saveVideoNotes({

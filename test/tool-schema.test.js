@@ -1,0 +1,38 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { apply } from '../index.js'
+
+test('video_notes bounds inline plans and exposes incremental appends', () => {
+  const tools = []
+  const ctx = {
+    tools: {
+      register(tool) {
+        tools.push(tool)
+      },
+      guard() {
+        return () => {}
+      },
+      restrict() {
+        return () => {}
+      },
+    },
+    effect(callback) {
+      callback()
+      return () => {}
+    },
+    get() {
+      return undefined
+    },
+  }
+  apply(ctx, {})
+  const tool = tools.find((item) => item.name === 'video_notes')
+  assert.ok(tool)
+  const parameters = tool.parameters.properties
+  assert.equal(parameters.appendExecutionSteps.type, 'boolean')
+  assert.equal(parameters.executionSteps.maxItems, 2)
+  assert.equal(parameters.summary.maxLength, 1500)
+  assert.equal(parameters.goal.maxLength, 500)
+  assert.match(parameters.executionSteps.description, /appendExecutionSteps/u)
+  assert.match(parameters.executionSteps.description, /半角双引号/u)
+  assert.equal(tool.parameters.properties.step.minimum, 1)
+})

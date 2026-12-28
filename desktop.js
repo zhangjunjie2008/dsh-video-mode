@@ -213,7 +213,7 @@ export async function probeAgentDesktop() {
     const initialized = await session.send('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'dsh-video-mode-diagnostics', version: '1.9.1' },
+      clientInfo: { name: 'dsh-video-mode-diagnostics', version: '1.9.2' },
     })
     session.notify('notifications/initialized')
     version = initialized?.serverInfo?.version ?? ''

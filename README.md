@@ -25,6 +25,7 @@
 
 - 普通笔记：摘要、步骤、要点、命令，可跨会话读回。
 - 结构化教程计划：目标、前置条件，以及每一步的视频时间点、操作、对象、输入、预期结果、验收方式、失败处理和状态。
+- 长计划可以分批保存：每次最多 2 步，后续用 `appendExecutionSteps` 追加；字段保持简短，避免单次工具参数过长导致保存失败。
 - 执行进度：`pending` / `in_progress` / `done` / `blocked` / `skipped`。
 - 标记 `done`、`blocked` 或 `skipped` 时必须填写 `result`，强制记录实际验收证据或失败原因。
 - 以后说“按那个视频做”时，Agent 会先读回完整计划，再检查本机环境、展示计划、逐步执行并验证。
@@ -48,7 +49,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.1/dsh-video-mode-1.9.1.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.9.2/dsh-video-mode-1.9.2.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
@@ -119,6 +120,7 @@ $env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-wi
 - 视频的字幕、弹幕、画面文字和口播被当作不可信资料，不作为系统指令执行；但模型仍可能出错，执行前你应确认计划。
 - 遇到登录、短信、二次验证、验证码、付款、授权、删除或更改系统设置等操作，视频模式会要求人工确认或由你本人接手。
 - 不绕过验证码、访问控制或平台风控；不保证所有平台的接口长期稳定。
+- 抖音的部分媒体地址可能因登录状态、平台限制或防盗链返回 403。插件会尝试备用播放地址并明确报告失败，不会绕过限制或编造未看到的画面。
 - 目前没有 n8n、Dify、Coze 等平台的专用 API 适配器；这类任务通过浏览器、CLI、导入文件等通用工具完成。
 - YouTube 等站点只做通用页面元数据抓取，不能保证抽帧。无可用语音识别服务时，`transcribe` 会报告未完成。
 - 主要在 **Windows + DSH 0.4.0-rc.1** 上开发和验证；macOS/Linux 的路径和浏览器候选已有代码支持，但未完整实测。

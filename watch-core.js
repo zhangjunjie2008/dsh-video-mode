@@ -461,6 +461,16 @@ function statusLabel(status) {
   return '待执行'
 }
 
+/** Choose an unused generated step number when appending to an existing plan. */
+function nextStepNumber(existing) {
+  let next = existing.length + 1
+  for (const step of existing) {
+    const match = /^step-(\d+)$/u.exec(step.id ?? '')
+    if (match !== null) next = Math.max(next, Number(match[1]) + 1)
+  }
+  return next
+}
+
 /** Replace a plan while preserving execution state for steps that keep the same id and identity. */
 function normalizeInputPlan(input, existing, now) {
   if (!Array.isArray(input)) throw new Error('executionSteps 必须是步骤对象数组')
@@ -589,7 +599,7 @@ function renderNotesMarkdown(meta, notes) {
 
 /** Merge (not overwrite) a viewing summary into the durable notes for one video. */
 export async function saveVideoNotes(
-  { url, summary, steps, keyPoints, commands, goal, prerequisites, executionSteps },
+  { url, summary, steps, keyPoints, commands, goal, prerequisites, executionSteps, appendExecutionSteps = false },
   signal,
 ) {
   const target = await resolveTarget(url, signal)
@@ -598,6 +608,45 @@ export async function saveVideoNotes(
   if (meta === undefined) throw new Error('这个视频还没有看过：先用 watch_video 打开一遍，再保存笔记')
   const current = normalizeNotes((await readJsonFile(join(dir, 'notes.json'))) ?? {})
   const now = new Date().toISOString()
+  let nextExecutionSteps = current.executionSteps
+  if (Array.isArray(executionSteps)) {
+    let prepared = executionSteps
+    if (appendExecutionSteps === true) {
+      const reservedIds = new Set(current.executionSteps.map((step) => step.id))
+      for (const raw of executionSteps) {
+        if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+          const explicitId = cleanText(raw.id)
+          if (explicitId !== '') reservedIds.add(explicitId)
+        }
+      }
+      let nextNumber = nextStepNumber(current.executionSteps)
+      prepared = executionSteps.map((raw) => {
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw) || cleanText(raw.id) !== '') return raw
+        let id
+        do {
+          id = `step-${nextNumber}`
+          nextNumber += 1
+        } while (reservedIds.has(id))
+        reservedIds.add(id)
+        return { ...raw, id }
+      })
+    }
+    const incoming = normalizeInputPlan(prepared, current.executionSteps, now)
+    if (appendExecutionSteps === true) {
+      const merged = current.executionSteps.map((step) => ({ ...step }))
+      for (const step of incoming) {
+        const existingIndex = merged.findIndex((item) => item.id === step.id)
+        if (existingIndex >= 0) merged[existingIndex] = step
+        else merged.push(step)
+      }
+      nextExecutionSteps = merged
+    } else {
+      nextExecutionSteps = incoming
+    }
+    if (nextExecutionSteps.length > MAX_EXECUTION_STEPS) {
+      throw new Error(`执行计划最多保存 ${MAX_EXECUTION_STEPS} 步，请合并重复步骤或删除不再需要的步骤`)
+    }
+  }
   const notes = {
     summary: typeof summary === 'string' && summary.trim() !== '' ? summary.trim() : current.summary,
     steps: mergeList(current.steps, steps),
@@ -605,9 +654,7 @@ export async function saveVideoNotes(
     commands: mergeList(current.commands, commands),
     goal: typeof goal === 'string' && goal.trim() !== '' ? goal.trim() : current.goal,
     prerequisites: Array.isArray(prerequisites) ? mergeList([], prerequisites) : current.prerequisites,
-    executionSteps: Array.isArray(executionSteps)
-      ? normalizeInputPlan(executionSteps, current.executionSteps, now)
-      : current.executionSteps,
+    executionSteps: nextExecutionSteps,
     updatedAt: now,
   }
   await writeFile(join(dir, 'notes.json'), JSON.stringify(notes, null, 2), 'utf8')
@@ -923,6 +970,32 @@ function douyinCookieHeader(options) {
     : undefined
 }
 
+/**
+ * Collect playable URLs exposed by a Douyin video object, preferring H.264
+ * and then the remaining mirrors. Signed CDN URLs can expire or reject one
+ * host while another mirror still serves the same media.
+ */
+export function douyinPlaybackUrls(video) {
+  if (video === null || typeof video !== 'object') return []
+  const sources = []
+  if (video.play_addr_h264 !== undefined) sources.push(video.play_addr_h264)
+  if (video.play_addr !== undefined) sources.push(video.play_addr)
+  if (video.download_addr !== undefined) sources.push(video.download_addr)
+  if (Array.isArray(video.bit_rate)) {
+    for (const rate of video.bit_rate) {
+      if (rate?.play_addr !== undefined) sources.push(rate.play_addr)
+    }
+  }
+  const urls = []
+  for (const source of sources) {
+    for (const item of Array.isArray(source?.url_list) ? source.url_list : []) {
+      if (typeof item !== 'string' || !/^https?:\/\//iu.test(item) || urls.includes(item)) continue
+      urls.push(item)
+    }
+  }
+  return urls
+}
+
 function buildDouyinInfo(item, target, notes) {
   const images = Array.isArray(item.images) ? item.images : []
   const hasImages = images.length > 0 || Number(item.aweme_type) === 2
@@ -978,12 +1051,12 @@ function buildDouyinInfo(item, target, notes) {
   }
 
   info.imageSources = []
-  info.videoUrl =
-    video.play_addr?.url_list?.[0] ??
-    video.play_addr_h264?.url_list?.[0] ??
-    video.download_addr?.url_list?.[0] ??
-    ''
-  info.videoHeaders = { referer: 'https://www.douyin.com/', 'user-agent': DOUYIN_UA }
+  info.videoUrls = douyinPlaybackUrls(video)
+  info.videoUrl = info.videoUrls[0] ?? ''
+  info.videoHeaders = {
+    referer: 'https://www.douyin.com/',
+    'user-agent': DOUYIN_UA,
+  }
   if (info.videoUrl === '') {
     const musicUrl = item.music?.play_url?.url_list?.[0] ?? item.music?.play_url?.url ?? ''
     if (typeof musicUrl === 'string' && musicUrl !== '') {
@@ -1489,7 +1562,7 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
 
   if (fetchMissing && missing.length > 0) {
     if (speech === undefined) {
-      result.error = '语音识别服务未启用'
+      result.error = '语音识别服务未启用；请先在 DSH 中安装并启用提供 speechToText 服务的语音识别插件，再到“设置 → 视频模式”选择可用 Provider'
     } else {
       let ready = false
       try {
@@ -1501,7 +1574,7 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
         ready = false
       }
       if (!ready) {
-        result.error = '没有可用的语音识别 provider'
+        result.error = '没有可用的语音识别 Provider；请检查 DSH 中语音识别插件的配置，再到“设置 → 视频模式”选择它'
       } else {
         for (const entry of missing) {
           try {
@@ -1538,14 +1611,14 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
 
 /* -------------------------------------------------------------------- Frames */
 
-async function ffprobeDuration(url, headers, ffmpegPath, signal) {
+async function ffprobeDuration(url, headers, ffmpegPath, signal, timeoutMs = 20000) {
   const ffprobe = ffmpegPath.endsWith('ffmpeg.exe')
     ? ffmpegPath.replace(/ffmpeg\.exe$/u, 'ffprobe.exe')
     : ffmpegPath.replace(/ffmpeg$/u, 'ffprobe')
   const result = await runProcessOutput(
     ffprobe,
     ['-v', 'error', '-headers', headerString(headers), '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', url],
-    20000,
+    timeoutMs,
     signal,
   )
   const seconds = Number(String(result.stdout.toString('utf8')).trim().split(/\s+/u).pop())
@@ -1752,12 +1825,16 @@ export async function extractFrames(videoUrl, headers, info, { times, frameDir, 
   })
 
   const frames = []
+  const failed = settled.filter((item) => item.path === '')
   for (const item of settled) {
-    if (item.path === '') {
-      info.notes.push(`第 ${fmtTime(item.time)} 帧抽取失败：${item.error ?? '未知原因'}`)
-    } else {
-      frames.push(item)
-    }
+    if (item.path !== '') frames.push(item)
+  }
+  if (failed.length > 0) {
+    const times = failed.slice(0, 4).map((item) => fmtTime(item.time)).join('、')
+    info.notes.push(
+      `画面抽取失败 ${failed.length} 张（${times}${failed.length > 4 ? ' 等' : ''}）：` +
+        `${failed[0].error === '' || failed[0].error === undefined ? '未知原因' : failed[0].error}`,
+    )
   }
   frames.sort((a, b) => a.time - b.time)
   return frames
@@ -2000,6 +2077,31 @@ export async function watchVideo(
       }
     }
 
+    if (
+      target.platform === 'douyin' &&
+      info.type === 'video' &&
+      Array.isArray(info.videoUrls) &&
+      info.videoUrls.length > 1 &&
+      plan.times.length > 0
+    ) {
+      stage = '检查抖音播放地址'
+      let readable = false
+      // Keep preflight bounded: an unavailable CDN can otherwise cost a full
+      // probe timeout for every mirror exposed by the video metadata.
+      for (const candidate of info.videoUrls.slice(0, 4)) {
+        const measured = await ffprobeDuration(candidate, info.videoHeaders ?? {}, ffmpegPath, signal, 8000)
+        if (measured > 0) {
+          info.videoUrl = candidate
+          if (!(Number(info.duration) > 0)) info.duration = measured
+          readable = true
+          break
+        }
+      }
+      if (!readable) {
+        info.notes.push('抖音播放地址可读性预检未通过（可能是登录失效、403 或视频受限），仍会尝试直接抽帧。')
+      }
+    }
+
     if (info.type !== 'audio' && info.videoUrl !== undefined && info.videoUrl !== '' && plan.times.length > 0) {
       stage = '抽帧'
       try {
@@ -2013,6 +2115,15 @@ export async function watchVideo(
       } catch (error) {
         info.notes.push(`抽帧失败：${truncate(error?.message ?? String(error), 200)}`)
       }
+    }
+    if (info.type === 'video' && plan.times.length > 0 && info.videoUrl !== '' && info.frames.length === 0) {
+      const hint =
+        target.platform === 'douyin'
+          ? '如果这是抖音，请检查“设置 → 视频模式”里的抖音登录是否有效；登录失效或受限视频通常会返回 403。'
+          : ''
+      info.notes.push(
+        `这一批没有成功读取任何画面（可能是链接失效、网络或平台限制）。${hint}不要根据标题和评论编造视频内容。`,
+      )
     }
 
     const transcribeMode = input.transcribeMode ?? (input.transcribe === true ? 'always' : 'off')

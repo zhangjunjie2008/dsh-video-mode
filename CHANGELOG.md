@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.2 — 2026-12-28
+
+- `video_notes` now supports bounded, incremental plan saves (`appendExecutionSteps`), with at most two execution steps per call. Plans with many steps no longer need a single oversized tool-argument JSON object.
+- Added clearer short-field and Chinese-quotation guidance to reduce malformed tool arguments from long video summaries.
+- Douyin frame extraction now prefers H.264 playback URLs and checks available mirrors for a readable stream before extraction.
+- Douyin failures caused by expired login or restricted media now produce an actionable message; unavailable speech recognition explains which service must be configured.
+
 ## 1.9.1 — 2026-12-27
 
 - Douyin share messages now use DSH's native quote style for the caption while keeping the video link as a reference chip.
