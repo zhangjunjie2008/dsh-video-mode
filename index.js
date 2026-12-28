@@ -6,6 +6,7 @@
  * to agents that selected this preset and never appear in other modes.
  */
 import {
+  DENSE_FRAMES_PER_CALL,
   watchVideo,
   renderValue,
   saveVideoNotes,
@@ -13,8 +14,9 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.10.0'
+} from './watch-core.js?v=1.11.0'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-store.js'
+import { PARSE_LEVELS } from './settings-store.js'
 
 export const inject = ['tools']
 
@@ -126,6 +128,7 @@ const PROBE_SCHEMA = {
   additionalProperties: false,
   properties: {
     kind: { type: 'string', enum: ['video', 'note', 'image', 'audio', 'page', 'unknown'] },
+    parseLevel: { type: 'string', enum: [...PARSE_LEVELS] },
     durationSeconds: { type: 'number' },
     durationLabel: { type: 'string' },
     longVideo: { type: 'boolean' },
@@ -136,6 +139,10 @@ const PROBE_SCHEMA = {
     pagedFramesTotal: { type: 'integer' },
     pagedFramesPerCall: { type: 'integer' },
     pagedCalls: { type: 'integer' },
+    denseFramesTotal: { type: 'integer' },
+    denseFramesPerCall: { type: 'integer' },
+    denseCalls: { type: 'integer' },
+    denseIntervalSeconds: { type: 'number' },
     audioMinutes: { type: 'number' },
   },
   required: ['kind', 'durationSeconds', 'durationLabel', 'longVideo', 'requiresConfirmation'],
@@ -165,6 +172,7 @@ const OUTPUT_SCHEMA = {
     frames: { type: 'array', items: FRAME_SCHEMA },
     progress: PROGRESS_SCHEMA,
     probe: PROBE_SCHEMA,
+    parseLevel: { type: 'string', enum: [...PARSE_LEVELS] },
     library: LIBRARY_SCHEMA,
     speech: SPEECH_SCHEMA,
     notes: { type: 'array', items: { type: 'string' } },
@@ -237,7 +245,12 @@ const WATCH_PARAMETERS = {
     fullStudy: {
       type: 'boolean',
       description:
-        '全片学习模式：一次调用从 start 一直覆盖到片尾，按时间顺序返回最多约 90~120 张画面（短片受 0.5 秒最小间隔限制会更少），用来完整学习教程或操作演示。开启后会忽略 end、frames、maxFrames；interval 只是最小采样间隔，为控制帧数会自动放宽。调用会更慢、消耗更多图片 token，只在确实要学习/照做整条视频时使用。超过 60 分钟或无法确定时长时，必须得到用户明确同意后配合 acceptLongVideo:true 才会解析。',
+        '全片学习模式（标准等级）：一次调用从 start 一直覆盖到片尾，按时间顺序返回最多约 90~120 张画面（短片受 0.5 秒最小间隔限制会更少），用来完整学习教程或操作演示。开启后会忽略 end、frames、maxFrames；interval 只是最小采样间隔，为控制帧数会自动放宽。调用会更慢、消耗更多图片 token。解析等级为标准时默认开启；只需要快速看几帧时显式传 fullStudy:false。超过 60 分钟或无法确定时长时，必须得到用户明确同意后配合 acceptLongVideo:true 才会解析。',
+    },
+    denseStudy: {
+      type: 'boolean',
+      description:
+        '高密度分段解析（精细等级）：按全片时长固定采样间隔（目标约 300 帧，视频越长间隔越大，最长 60 秒一帧），每次调用返回最多 20 帧，并用 progress.nextStart 续看，直到 complete=true。不会随视频变长而拉大间隔到漏掉大段内容，但调用次数和消耗明显更多。必须逐段续看直到完成，不要中途停下。超过 60 分钟或无法确定时长时同样需要 acceptLongVideo:true。',
     },
     probeOnly: {
       type: 'boolean',
@@ -259,6 +272,7 @@ const WATCH_DESCRIPTION = [
   '结果里的 type 会标明 video / note / audio / page 等类型；抖音图文笔记不要按视频抽帧或总结时间轴，直接阅读返回的图片。',
   '教程、讲解、操作演示类：用户确认完整解析后传 fullStudy=true（建议同时 transcribe=true），一次调用会从 start 覆盖到片尾，并返回最多约 90~120 张按时间排序的画面（短片会更少）；不再依赖逐批续看。开启 fullStudy 后忽略 end、frames、maxFrames，调用会更慢且更耗图片 token。',
   '超过 60 分钟或无法确定时长的视频不是不能解析：未得到用户明确同意时只返回探测结果；用户同意后再传 acceptLongVideo=true。单次 fullStudy 仍按约 90~120 帧覆盖时间轴；更细的覆盖可用分页或分段，并会再增加消耗。',
+  '解析等级由用户在输入框左下角的「解析等级」菜单里决定，并随设置写入每次调用：自动=按下面的默认流程；标准=默认 fullStudy:true（单次约 90~120 帧）；精细=默认 denseStudy:true（分段高密度，约 300 帧，多次调用）。结果里的 parseLevel 会标明本次实际使用的等级。等级为精细时，每段返回后先把该段内容记入笔记，再带 start=progress.nextStart 和 denseStudy:true 继续下一段，直到 complete=true，不要只看前几段就总结。',
   '普通观看或只需要摘要时不要开 fullStudy：结果里的 progress 给出本批覆盖区间、是否 complete 和下一批 nextStart；complete=false 时必须带 start=nextStart 继续调用，直到 complete=true。',
   'fullStudy 和普通批次都必须检查 progress.complete；成功时 progress.mode=study、batch 是本次全片画面数。关键操作段还可以用 start/end 加 interval=2~5 再细看。',
   '看完教程后用 video_notes（action=save）保存结构化执行计划：先保存 summary、goal、prerequisites，再每次最多 2 步分批保存 executionSteps；步骤多时后续调用传 appendExecutionSteps=true。每步写清视频时间点、操作、目标、输入、预期结果、验收方式、失败处理和状态，字段保持简短、引用用中文引号。以后用户说“按那个视频做”时先 action=read 读回计划。',
@@ -503,6 +517,7 @@ function toValue(info) {
   }
   if (info.progress !== undefined) value.progress = info.progress
   if (info.probe !== undefined) value.probe = info.probe
+  if (info.parseLevel !== undefined) value.parseLevel = info.parseLevel
   if (info.library !== undefined) value.library = info.library
   if (info.speech !== undefined) value.speech = info.speech
   return value
@@ -769,10 +784,19 @@ export function apply(ctx, config = {}) {
       }
       const transcribeMode =
         args.transcribe === true ? 'always' : args.transcribe === false ? 'off' : settings.transcribeMode
+      // The composer's parse-level choice is the user's default for every call;
+      // an explicit per-call option still wins (for example a quick re-look at one segment).
+      const parseLevel = PARSE_LEVELS.includes(settings.parseLevel) ? settings.parseLevel : 'auto'
+      const denseStudy = args.denseStudy ?? parseLevel === 'dense'
+      const fullStudy = args.fullStudy ?? parseLevel === 'standard'
       const info = await watchVideo(
         {
           ...args,
-          maxFrames: args.maxFrames ?? settings.framesPerBatch,
+          maxFrames: args.maxFrames ?? (denseStudy ? DENSE_FRAMES_PER_CALL : settings.framesPerBatch),
+          denseMaxFrames: args.maxFrames ?? DENSE_FRAMES_PER_CALL,
+          denseStudy,
+          fullStudy,
+          parseLevel,
           comments: args.comments !== undefined ? args.comments : settings.comments,
           danmaku: args.danmaku !== undefined ? args.danmaku : settings.danmaku,
           transcribeMode,

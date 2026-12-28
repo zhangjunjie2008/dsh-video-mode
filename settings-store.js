@@ -14,6 +14,7 @@ export const SETTINGS_FILE = join(SETTINGS_DIR, 'settings.json')
 export const DEFAULT_SETTINGS = Object.freeze({
   framesPerBatch: 12,
   density: 'auto',
+  parseLevel: 'auto',
   transcribeMode: 'auto',
   comments: true,
   danmaku: false,
@@ -24,6 +25,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 const FRAME_CHOICES = new Set([8, 12, 16])
 const DENSITY_CHOICES = new Set(['auto', 'fine'])
+/** How thoroughly a video is parsed by default; chosen by the user in the composer. */
+export const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense'])
 const TRANSCRIBE_CHOICES = new Set(['off', 'auto', 'always'])
 const BOOLEAN_FIELDS = ['comments', 'danmaku', 'subtitles', 'desktopEnabled']
 
@@ -32,6 +35,7 @@ export function normalizeSettings(value) {
   const settings = { ...DEFAULT_SETTINGS }
   if (FRAME_CHOICES.has(Number(source.framesPerBatch))) settings.framesPerBatch = Number(source.framesPerBatch)
   if (DENSITY_CHOICES.has(source.density)) settings.density = source.density
+  if (PARSE_LEVELS.includes(source.parseLevel)) settings.parseLevel = source.parseLevel
   if (TRANSCRIBE_CHOICES.has(source.transcribeMode)) settings.transcribeMode = source.transcribeMode
   if (typeof source.libraryDir === 'string') {
     try {
@@ -59,6 +63,9 @@ export function validateSettingsPatch(patch) {
       accepted[key] = number
     } else if (key === 'density') {
       if (!DENSITY_CHOICES.has(value)) throw new Error('看片密度必须是 auto 或 fine')
+      accepted[key] = value
+    } else if (key === 'parseLevel') {
+      if (!PARSE_LEVELS.includes(value)) throw new Error('解析等级必须是 auto、standard 或 dense')
       accepted[key] = value
     } else if (key === 'transcribeMode') {
       if (!TRANSCRIBE_CHOICES.has(value)) throw new Error('旁白转写必须是 off、auto 或 always')

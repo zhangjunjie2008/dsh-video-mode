@@ -31,6 +31,11 @@ const MAX_FRAMES_PER_CALL = 20
 /** Full-video study samples the whole range in one call, but still bounds its image count. */
 const MAX_FULL_STUDY_FRAMES = 120
 const MIN_FULL_STUDY_FRAMES = 90
+/** Dense study keeps a fixed sampling interval across the whole video in resumable segments. */
+const DENSE_TARGET_FRAMES = 300
+const DENSE_MAX_INTERVAL_SECONDS = 60
+/** Frames per dense segment unless the caller names its own batch size. */
+export const DENSE_FRAMES_PER_CALL = 20
 /** Longer videos are not refused; they need explicit user approval before parsing. */
 const LONG_VIDEO_SECONDS = 60 * 60
 const FRAME_WIDTH = 1600
@@ -1728,20 +1733,63 @@ export function planStudyCoverage(input, duration, targetFrames) {
   }
 }
 
-/** Count frames and calls for the normal paginated plan without touching media. */
-function estimatePagedCoverage(input, total) {
-  const framesPerCall = clamp(Number(input.maxFrames ?? 12) || 12, 1, MAX_FRAMES_PER_CALL)
+/**
+ * Plan one resumable dense-study segment. Unlike full study, the sampling
+ * interval does not stretch with the video: it is derived once from the whole
+ * duration (about DENSE_TARGET_FRAMES samples), and each call returns at most
+ * `maxFrames` samples before handing back a `nextStart` cursor.
+ */
+export function planDenseCoverage(input, duration) {
+  const total = Number(duration) || 0
+  const start = clamp(Number(input.start ?? 0) || 0, 0, Math.max(0, total - 0.05))
+  const end = total > 0 ? total : start + 60
+  const span = Math.max(0.1, end - start)
+  const step = total > 0 ? clamp(total / DENSE_TARGET_FRAMES, 0.5, DENSE_MAX_INTERVAL_SECONDS) : 5
+  const times = sampleSteps(start, end, step, denseFramesPerCall(input))
+  const coveredTo = Math.min(end, start + times.length * step)
+  const complete = total > 0 && coveredTo >= total - 0.05
+  return {
+    mode: 'dense',
+    times,
+    interval: step,
+    from: start,
+    to: coveredTo,
+    scopeEnd: end,
+    complete,
+    nextStart: complete ? null : coveredTo,
+  }
+}
+
+function denseFramesPerCall(input) {
+  return clamp(Number(input.maxFrames ?? DENSE_FRAMES_PER_CALL) || DENSE_FRAMES_PER_CALL, 1, MAX_FRAMES_PER_CALL)
+}
+
+function sampleSteps(start, end, step, limit) {
+  const available = Math.max(1, Math.ceil((end - start) / step))
+  const count = Math.min(limit, available)
+  return Array.from({ length: count }, (_, index) => start + (index + 0.5) * step)
+}
+
+/** Count frames and calls for a cursor-based plan without touching media. */
+function estimatePagedCoverage(input, total, planner = planCoverage, framesPerCall = 12) {
   let start = clamp(Number(input.start ?? 0) || 0, 0, Math.max(0, total - 0.05))
   let frames = 0
   let calls = 0
   for (let guard = 0; guard < 10_000; guard += 1) {
-    const plan = planCoverage({ ...input, start }, total)
+    const plan = planner({ ...input, start }, total)
     frames += plan.times.length
     calls += 1
     if (plan.complete || plan.nextStart === null) break
     start = plan.nextStart
   }
   return { frames, calls, framesPerCall }
+}
+
+const PARSE_LEVEL_LABELS = { auto: '自动', standard: '标准', dense: '精细' }
+
+/** Human-readable name of the user's composer parse-level choice. */
+export function parseLevelLabel(level) {
+  return PARSE_LEVEL_LABELS[level] ?? PARSE_LEVEL_LABELS.auto
 }
 
 /**
@@ -1765,6 +1813,7 @@ export function buildVideoProbe(input, info) {
         : 0
   const probe = {
     kind,
+    parseLevel: typeof input.parseLevel === 'string' ? input.parseLevel : 'auto',
     durationSeconds: Number(duration.toFixed(1)),
     durationLabel: duration > 0 ? fmtTime(duration) : '',
     longVideo,
@@ -1773,12 +1822,25 @@ export function buildVideoProbe(input, info) {
   if (imageCount > 0) probe.imageCount = imageCount
   if (kind === 'video' && duration > 0) {
     const study = planStudyCoverage(input, duration, input.targetFrames)
-    const paged = estimatePagedCoverage(input, duration)
+    const paged = estimatePagedCoverage(
+      input,
+      duration,
+      planCoverage,
+      clamp(Number(input.maxFrames ?? 12) || 12, 1, MAX_FRAMES_PER_CALL),
+    )
+    // The dense estimate follows what dense mode will really do, independent of the batch size
+    // the probe call itself was given for paginated viewing.
+    const denseInput = { ...input, maxFrames: input.denseMaxFrames ?? DENSE_FRAMES_PER_CALL }
+    const dense = estimatePagedCoverage(denseInput, duration, planDenseCoverage, denseFramesPerCall(denseInput))
     probe.fullStudyFrames = study.times.length
     probe.fullStudyIntervalSeconds = Number(study.interval.toFixed(2))
     probe.pagedFramesTotal = paged.frames
     probe.pagedFramesPerCall = paged.framesPerCall
     probe.pagedCalls = paged.calls
+    probe.denseFramesTotal = dense.frames
+    probe.denseFramesPerCall = dense.framesPerCall
+    probe.denseCalls = dense.calls
+    probe.denseIntervalSeconds = Number(clamp(duration / DENSE_TARGET_FRAMES, 0.5, DENSE_MAX_INTERVAL_SECONDS).toFixed(2))
     probe.audioMinutes = Number((duration / 60).toFixed(1))
   } else if (kind === 'audio' && duration > 0) {
     probe.audioMinutes = Number((duration / 60).toFixed(1))
@@ -1983,14 +2045,23 @@ export function renderValue(info) {
   if (info.probe !== undefined) {
     const probe = info.probe
     lines.push('', '【时长与消耗探测】本次只探测，没有抽帧、转写、下载图片或写入视频库。')
+    if (typeof probe.parseLevel === 'string') {
+      lines.push(`当前解析等级：${parseLevelLabel(probe.parseLevel)}（可在输入框左下角的解析等级菜单里修改）。`)
+    }
     if (probe.kind === 'note' || probe.kind === 'image') {
       lines.push(`图文笔记：约 ${probe.imageCount ?? 0} 张图片；本次没有下载图片。`)
     } else if (probe.kind === 'video' && probe.durationSeconds > 0) {
       lines.push(`视频时长：${probe.durationLabel}${probe.longVideo ? '（超过 60 分钟）' : ''}。`)
       lines.push(
-        `完整学习方案：约 ${probe.fullStudyFrames} 帧，平均每 ${probe.fullStudyIntervalSeconds} 秒一帧；` +
-          `普通分页约 ${probe.pagedFramesTotal} 帧，每次最多 ${probe.pagedFramesPerCall} 帧，约 ${probe.pagedCalls} 次调用。`,
+        `标准方案（单次全片）：约 ${probe.fullStudyFrames} 帧，平均每 ${probe.fullStudyIntervalSeconds} 秒一帧；` +
+         `普通分页约 ${probe.pagedFramesTotal} 帧，每次最多 ${probe.pagedFramesPerCall} 帧，约 ${probe.pagedCalls} 次调用。`,
       )
+      if (probe.denseFramesTotal !== undefined) {
+        lines.push(
+          `精细方案（分段高密度）：约 ${probe.denseFramesTotal} 帧，平均每 ${probe.denseIntervalSeconds} 秒一帧，` +
+            `每次最多 ${probe.denseFramesPerCall} 帧，约 ${probe.denseCalls} 次调用；消耗明显更高。`,
+        )
+      }
       if (probe.audioMinutes > 0) {
         lines.push(`如开启转写：音频约 ${probe.audioMinutes} 分钟，由所配置的语音识别服务计费。`)
       }
@@ -2015,9 +2086,10 @@ export function renderValue(info) {
     const progress = info.progress
     const total = progress.videoDuration > 0 ? fmtTime(progress.videoDuration) : '未知'
     const study = progress.mode === 'study'
+    const dense = progress.mode === 'dense'
     lines.push(
       '',
-      `${study ? '全片学习进度' : '覆盖进度'}：${fmtTime(progress.from)}–${fmtTime(progress.to)} / 全片 ${total}` +
+      `${study ? '全片学习进度' : dense ? '高密度解析进度' : '覆盖进度'}：${fmtTime(progress.from)}–${fmtTime(progress.to)} / 全片 ${total}` +
         (type === 'audio'
           ? '（纯音频，无画面）'
           : `（${study ? '共' : '本批'} ${progress.batch} 帧，约每 ${progress.interval}s 一帧）`),
@@ -2028,12 +2100,16 @@ export function renderValue(info) {
           ? '这个时间范围已经覆盖完。'
           : study
             ? '全片时间轴已在本次学习调用中按顺序覆盖完；关键细节需要更清楚时，可带 start/end 和 interval=2~5 再看那一段。'
-            : '全片时间轴已覆盖；关键段需要更细的画面时可以再用 interval=2 重看。',
+            : dense
+              ? '全片已按用户选择的高密度分段解析完。'
+              : '全片时间轴已覆盖；关键段需要更细的画面时可以再用 interval=2 重看。',
       )
     } else if (progress.nextStart !== null) {
       lines.push(
-        `目前只看到 ${fmtTime(progress.to)}，后面还没看；继续调用 watch_video 并带 start=${progress.nextStart}，` +
-          '直到 complete=true，才算看完整条视频。',
+        `目前只看到 ${fmtTime(progress.to)}，后面还没看；继续调用 watch_video 并带 start=${progress.nextStart}` +
+          (dense ? '（保持 denseStudy:true）' : '') +
+          '，直到 complete=true，才算看完整条视频。' +
+          (dense ? '这是用户选择的高密度解析，必须逐段继续，不要中途停下或只总结前几段。' : ''),
       )
     }
   }
@@ -2196,10 +2272,16 @@ export async function watchVideo(
       return info
     }
 
+    const dense = input.denseStudy === true && info.type === 'video'
     const study = input.fullStudy === true && (info.type === 'video' || info.type === 'audio')
-    const plan = study
-      ? planStudyCoverage(input, info.duration, input.targetFrames)
-      : planCoverage(input, info.duration)
+    const plan = dense
+      ? planDenseCoverage(input, info.duration)
+      : study
+        ? planStudyCoverage(input, info.duration, input.targetFrames)
+        : planCoverage(input, info.duration)
+    if (dense) info.parseLevel = 'dense'
+    else if (study) info.parseLevel = 'standard'
+    else info.parseLevel = 'auto'
     if (study && !(Number(info.duration) > 0)) {
       info.notes.push('未能探测到视频时长，无法确认已经覆盖全片；请继续检查或改用可获取时长的来源。')
     }

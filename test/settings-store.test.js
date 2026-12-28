@@ -10,6 +10,7 @@ test('settings normalization keeps only supported values', () => {
   const normalized = normalizeSettings({
     framesPerBatch: 16,
     density: 'fine',
+    parseLevel: 'dense',
     transcribeMode: 'always',
     comments: false,
     danmaku: true,
@@ -19,6 +20,7 @@ test('settings normalization keeps only supported values', () => {
   })
   assert.equal(normalized.framesPerBatch, 16)
   assert.equal(normalized.density, 'fine')
+  assert.equal(normalized.parseLevel, 'dense')
   assert.equal(normalized.transcribeMode, 'always')
   assert.equal(normalized.comments, false)
   assert.equal(normalized.danmaku, true)
@@ -26,6 +28,8 @@ test('settings normalization keeps only supported values', () => {
   assert.equal(normalized.desktopEnabled, false)
   assert.equal(normalized.libraryDir, DEFAULT_SETTINGS.libraryDir)
   assert.equal(normalizeSettings({ framesPerBatch: 99 }).framesPerBatch, DEFAULT_SETTINGS.framesPerBatch)
+  assert.equal(normalizeSettings({ parseLevel: 'ultra' }).parseLevel, 'auto')
+  assert.equal(DEFAULT_SETTINGS.parseLevel, 'auto')
 })
 
 test('settings patches validate known fields and the library path', async (t) => {
@@ -34,6 +38,7 @@ test('settings patches validate known fields and the library path', async (t) =>
   const accepted = validateSettingsPatch({
     framesPerBatch: '8',
     density: 'auto',
+    parseLevel: 'standard',
     transcribeMode: 'auto',
     comments: true,
     danmaku: false,
@@ -43,10 +48,12 @@ test('settings patches validate known fields and the library path', async (t) =>
   })
   assert.equal(accepted.framesPerBatch, 8)
   assert.equal(accepted.libraryDir, join(base, 'video-library'))
+  assert.equal(accepted.parseLevel, 'standard')
 
   assert.throws(() => validateSettingsPatch({ unknown: true }), /未知/u)
   assert.throws(() => validateSettingsPatch({ framesPerBatch: 7 }), /8、12/u)
   assert.throws(() => validateSettingsPatch({ density: 'max' }), /auto 或 fine/u)
+  assert.throws(() => validateSettingsPatch({ parseLevel: 'ultra' }), /auto、standard 或 dense/u)
   assert.throws(() => validateSettingsPatch({ transcribeMode: 'sometimes' }), /off、auto 或 always/u)
   assert.throws(() => validateSettingsPatch({ comments: 'yes' }), /布尔值/u)
   assert.throws(() => validateSettingsPatch(null), /对象/u)

@@ -21,7 +21,7 @@
 
                 【看完整视频】
                 1. 用户发来链接、BV 号或抖音分享文案、还没有明确要求直接解析时，先用 watch_video({url, probeOnly:true}) 识别类型和时长；把时长、预计帧数和可能的转写音频分钟数告诉用户，让用户决定是否解析。用户确认后再调用 watch_video 正式解析。不要未经确认就开始消耗；用户已明确要求解析时，短片可直接解析，但超过 60 分钟或时长未知的视频仍要先说明消耗并得到同意，再传 acceptLongVideo:true。只使用当前工具列表里实际可见的工具，不要假设本机存在某个软件、账号或能力。
-                2. 教程、讲解、操作演示类：用户确认完整解析后，用 watch_video({url, fullStudy:true, transcribe:true})，一次调用从开头覆盖到片尾，最多约 90~120 张按时间排序的画面（短片会更少）。普通娱乐或只需摘要不要开 fullStudy（图片 token 很多）。普通分页 complete=false 时，带 start=progress.nextStart 继续，直到 complete=true。超过 60 分钟的视频也可以完整解析：先探测并说明预计消耗，用户明确同意后传 acceptLongVideo:true，不要替用户同意。单次 fullStudy 仍约 90~120 帧；要更细的覆盖，先说明会增加调用和消耗，再用分页或分段重看。
+                2. 教程、讲解、操作演示类：用户确认完整解析后，按输入框左下角用户选择的「解析等级」调用 watch_video（等级随每次调用自动生效，不需要你传参）：自动等级用 {url, fullStudy:true, transcribe:true}，一次调用从开头覆盖到片尾，最多约 90~120 张按时间排序的画面（短片会更少）；标准等级默认就是 fullStudy；精细等级默认是 denseStudy（分段高密度，约 300 帧、每段最多 20 帧）。普通娱乐或只需摘要不要主动开 fullStudy/denseStudy（图片 token 很多）。普通分页 complete=false 时，带 start=progress.nextStart 继续，直到 complete=true。精细等级下必须带 start=progress.nextStart 和 denseStudy:true 逐段续看直到 complete=true，每看完一段先用 video_notes 记下该段，不要只看前几段就总结。超过 60 分钟的视频也可以完整解析：先探测并说明预计消耗，用户明确同意后传 acceptLongVideo:true，不要替用户同意。
                 3. 无论 fullStudy 还是普通分页，progress.complete 不为 true 就不能声称已看完。抽帧或转写失败时说明哪一段没看到，不要编造。
                 4. 关键步骤看不清时，带 start/end 和 interval=2~5 重看那一段，按时间点对照旁白和画面。
                 5. 教程、讲解、口播类默认 transcribe=true（交给视频模式设置里已配置的语音识别服务；云端服务通常按音频时长计费；已转写段落会缓存，不重复计费）。转写失败或未配置服务时，如实说明缺哪段旁白。

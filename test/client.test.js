@@ -21,7 +21,16 @@ const plugin = globalThis.__videoModeDefinition.factory((name) => {
     Fragment: Symbol('fragment'),
   }
 })
-const { describeVideoUrl, douyinShareCaption, findVideoLink, insertVideoLink } = plugin.__test
+const { describeVideoUrl, douyinShareCaption, findVideoLink, insertVideoLink, normalizeParseLevel, PARSE_LEVEL_OPTIONS } = plugin.__test
+
+test('the composer parse level offers auto, standard and dense', () => {
+  assert.deepEqual(PARSE_LEVEL_OPTIONS.map((option) => option.value), ['auto', 'standard', 'dense'])
+  assert.equal(normalizeParseLevel('dense'), 'dense')
+  assert.equal(normalizeParseLevel('ultra'), 'auto')
+  assert.equal(normalizeParseLevel(undefined), 'auto')
+  assert.equal(plugin.__test.uiLocales.zh.parseLevelDense, '精细')
+  assert.equal(plugin.__test.uiLocales.en.parseLevelDense, 'Dense')
+})
 
 class FakeElement {}
 globalThis.Element = FakeElement

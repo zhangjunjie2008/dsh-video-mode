@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0 — 2026-12-28
+
+- Added a **Parse level** menu to the composer (Video mode only): Auto, Standard, and Dense. The choice is persisted in video-mode settings and becomes the default for every `watch_video` call.
+- Dense level adds `denseStudy`: fixed-interval, high-density parsing in resumable segments (about 300 frames, at most 20 per call) that continues until the whole video is covered, so long videos no longer stretch the sampling gap to fit a single call. Long videos still ask for consent before parsing.
+- The duration probe now reports the active parse level and the dense plan's frame count, interval, and number of calls, so the cost is visible before the user agrees.
+
 ## 1.10.0 — 2026-12-28
 
 - Added a read-only duration and cost probe to `watch_video` (`probeOnly: true`). It reports media type, duration, estimated full-study/paginated frames, and audio minutes without extracting frames, transcribing, downloading images, returning bulky metadata, or writing to the library.

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import {
   buildVideoProbe,
   listVideoLibrary,
+  planDenseCoverage,
   planCoverage,
   planStudyCoverage,
   readVideoNotes,
@@ -58,6 +59,11 @@ test('duration probe estimates consumption and gates long videos until accepted'
   assert.equal(probe.pagedFramesPerCall, 12)
   assert.equal(probe.pagedCalls, 5)
   assert.equal(probe.audioMinutes, 90)
+  assert.equal(probe.denseFramesTotal, 300)
+  assert.equal(probe.denseFramesPerCall, 20)
+  assert.equal(probe.denseCalls, 15)
+  assert.equal(probe.denseIntervalSeconds, 18)
+  assert.equal(probe.parseLevel, 'auto')
 
   const accepted = buildVideoProbe(
     { acceptLongVideo: true, maxFrames: 12, targetFrames: 120 },
@@ -84,6 +90,38 @@ test('duration probe estimates consumption and gates long videos until accepted'
   assert.equal(audio.audioMinutes, 90)
   assert.equal(audio.requiresConfirmation, true)
   assert.equal(audio.fullStudyFrames, undefined)
+})
+
+test('dense coverage keeps a fixed interval and resumes until the whole video is covered', () => {
+  const first = planDenseCoverage({}, 3600)
+  assert.equal(first.mode, 'dense')
+  assert.equal(first.interval, 12)
+  assert.equal(first.times.length, 20)
+  assert.equal(first.complete, false)
+  assert.equal(first.nextStart, 240)
+
+  let start = 0
+  let calls = 0
+  let frames = 0
+  let plan
+  do {
+    plan = planDenseCoverage({ start }, 3600)
+    frames += plan.times.length
+    calls += 1
+    start = plan.nextStart ?? start
+  } while (!plan.complete)
+  assert.equal(calls, 15)
+  assert.equal(frames, 300)
+  assert.equal(plan.to, 3600)
+
+  const short = planDenseCoverage({}, 30)
+  assert.equal(short.interval, 0.5)
+  assert.equal(short.times.length, 20)
+  const veryLong = planDenseCoverage({}, 3 * 3600)
+  assert.equal(veryLong.interval, 36)
+  assert.equal(veryLong.times.length, 20)
+  const capped = planDenseCoverage({}, 100 * 3600)
+  assert.equal(capped.interval, 60)
 })
 
 test('probe output states that nothing was watched and asks for consent', () => {

@@ -18,6 +18,7 @@
 - 普通观看按批返回，避免一次消耗太多 token。教程类可以使用 `fullStudy: true`，单次调用覆盖到片尾并返回约 90–120 帧（短片更少）。
 - 先探测再解析：`watch_video({url, probeOnly: true})` 只读取基本信息、类型、时长和预计消耗（完整学习约多少帧、分页多少次、转写约多少分钟音频），不抽帧、不转写、不下载图片、不返回简介/评论/字幕、不写入视频库。用户确认后再正式解析。
 - 超过 60 分钟的视频不是不能解析：未得到用户明确同意时只返回探测结果；用户同意后传 `acceptLongVideo: true` 即可解析。单次 `fullStudy` 仍按约 90–120 帧覆盖时间轴，更细的覆盖可改用分页或分段，并会增加消耗。
+- 输入框左下角的 **解析等级** 菜单（仅视频模式显示）：**自动** 先探测再按需解析；**标准** 单次覆盖全片（约 90–120 帧）；**精细** 分段高密度解析，目标约 300 帧、每段最多 20 帧，多次调用直到覆盖全片，消耗明显更多。选择会保存为默认值，每次 `watch_video` 调用自动生效。
 - 配置了语音识别服务后，可以按 60 秒一段转写旁白，带时间戳与画面对照，并缓存已转写片段。
 - 抖音分享文案粘贴后，视频链接会变成可点击的引用芯片，正文自动折叠为 DSH 的「抖音文案」引用块；普通链接或自己写的说明不会被强制折叠。
 
@@ -51,7 +52,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.10.0/dsh-video-mode-1.10.0.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.11.0/dsh-video-mode-1.11.0.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
@@ -142,7 +143,7 @@ $env:DSH_VIDEO_MODE_AGENT_DESKTOP = 'D:\Tools\agent-desktop\bin\agent-desktop-wi
 npm test
 ```
 
-测试覆盖：视频库路径校验与迁移、设置校验、分页与全片学习计划、时长探测与长视频确认、结构化教程状态、本地命令发现、客户端粘贴转化。
+测试覆盖：视频库路径校验与迁移、设置校验与解析等级、分页/全片/高密度分段计划、时长探测与长视频确认、结构化教程状态、本地命令发现、客户端粘贴转化与解析等级菜单。
 
 ## 许可
 

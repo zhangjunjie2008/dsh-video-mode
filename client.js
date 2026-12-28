@@ -615,6 +615,16 @@ window.__ModuleLoader__.load({
       densityDesc: '自动约 60 帧铺满全片，精细约 120 帧。',
       densityAuto: '自动',
       densityFine: '精细',
+      parseLevel: '解析等级',
+      parseLevelDesc: '在输入框左下角随时可改。决定 watch_video 默认怎样解析视频；Agent 仍可按次显式覆盖。',
+      parseLevelAuto: '自动',
+      parseLevelStandard: '标准',
+      parseLevelDense: '精细',
+      parseLevelAutoDesc: '先探测时长和预计消耗，短片按批看，教程类单次全片学习，超过 60 分钟先征求同意。',
+      parseLevelStandardDesc: '单次调用覆盖全片，约 90–120 帧；视频越长，每帧间隔越大。',
+      parseLevelDenseDesc: '分段高密度，目标约 300 帧、每段最多 20 帧，多次调用直到覆盖全片；消耗明显更多。',
+      parseLevelSeatHint: '选择视频解析等级',
+      parseLevelChanged: '解析等级已切换',
       transcribe: '旁白转写',
       transcribeDesc: '使用视频模式设置里已配置的语音识别服务，可能按音频时长计费；已转写片段会缓存。',
       transcribeOff: '关闭',
@@ -786,6 +796,16 @@ window.__ModuleLoader__.load({
       densityDesc: 'Auto aims for about 60 frames across the video; Fine aims for about 120.',
       densityAuto: 'Auto',
       densityFine: 'Fine',
+      parseLevel: 'Parse level',
+      parseLevelDesc: 'Also available in the composer, bottom left. Sets how watch_video parses videos by default; the agent can still override a call explicitly.',
+      parseLevelAuto: 'Auto',
+      parseLevelStandard: 'Standard',
+      parseLevelDense: 'Dense',
+      parseLevelAutoDesc: 'Probe duration and cost first; short clips paginate, tutorials get one full-study pass, videos over 60 minutes ask first.',
+      parseLevelStandardDesc: 'One call covers the whole video with roughly 90–120 frames; longer videos mean wider gaps between frames.',
+      parseLevelDenseDesc: 'Segmented high density: about 300 frames, at most 20 per call, several calls until complete; noticeably more usage.',
+      parseLevelSeatHint: 'Choose the video parse level',
+      parseLevelChanged: 'Parse level updated',
       transcribe: 'Narration transcription',
       transcribeDesc: 'Uses the speech recognition service configured in video mode. That service may bill by audio duration; transcribed chunks are cached.',
       transcribeOff: 'Off',
@@ -1708,6 +1728,14 @@ window.__ModuleLoader__.load({
               ],
               onChange: (value) => void savePatch({ density: value }),
             })),
+          h(SettingsInfoRow, { label: t('parseLevel'), description: t('parseLevelDesc') },
+            h(SettingsSelect, {
+              value: settings.parseLevel,
+              label: t('parseLevel'),
+              disabled: saving,
+              options: PARSE_LEVEL_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) })),
+              onChange: (value) => void savePatch({ parseLevel: value }),
+            })),
           h(SettingsInfoRow, { label: t('transcribe'), description: t('transcribeDesc') },
             h(SettingsSelect, {
               value: settings.transcribeMode,
@@ -2015,6 +2043,208 @@ window.__ModuleLoader__.load({
           renderDiagnostics()))
     }
 
+    /** The user's parse-level choice, mirrored from settings-store.js for the browser. */
+    const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense'])
+    const PARSE_LEVEL_OPTIONS = Object.freeze([
+      { value: 'auto', labelKey: 'parseLevelAuto', descKey: 'parseLevelAutoDesc' },
+      { value: 'standard', labelKey: 'parseLevelStandard', descKey: 'parseLevelStandardDesc' },
+      { value: 'dense', labelKey: 'parseLevelDense', descKey: 'parseLevelDenseDesc' },
+    ])
+
+    function normalizeParseLevel(value) {
+      return PARSE_LEVELS.includes(value) ? value : 'auto'
+    }
+
+    const PARSE_SEAT_CSS = `
+        .dsh-vm-parse-seat{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:28px;padding:0 4px 0 12px;border:none;border-radius:var(--dsw-radius-sm);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;}
+        .dsh-vm-parse-seat:hover:not(:disabled),.dsh-vm-parse-seat[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);}
+        .dsh-vm-parse-seat:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));}
+        .dsh-vm-parse-seat:disabled{color:var(--dsw-alias-label-dimmed);cursor:default;}
+        .dsh-vm-parse-seat[data-level="dense"]{color:var(--dsw-alias-brand-primary);}
+        .dsh-vm-parse-seat-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .dsh-vm-parse-seat svg{flex:none;}
+        .dsh-vm-parse-chevron{color:var(--dsw-alias-label-caption);}
+        @container (max-width:620px){.dsh-vm-parse-seat-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}}
+        .dsh-vm-parse-menu{z-index:1;box-sizing:border-box;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-overlay);box-shadow:0 8px 24px rgba(0,0,0,.18);outline:none;}
+        .dsh-vm-parse-option{display:flex;align-items:flex-start;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;}
+        .dsh-vm-parse-option:hover,.dsh-vm-parse-option:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none;}
+        .dsh-vm-parse-option-body{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:300px;}
+        .dsh-vm-parse-option-name{font-size:13px;line-height:20px;font-weight:500;}
+        .dsh-vm-parse-option-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-caption);white-space:normal;}
+        .dsh-vm-parse-check{flex:none;width:16px;height:20px;color:var(--dsw-alias-brand-primary);visibility:hidden;}
+        .dsh-vm-parse-option[aria-checked="true"] .dsh-vm-parse-check{visibility:visible;}
+        .dsh-vm-parse-error{margin:4px 6px 2px;font-size:12px;line-height:16px;color:var(--dsw-alias-state-error-primary);}
+    `
+
+    function ParseLevelIcon({ className, size = 14 }) {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: size, height: size, className, 'aria-hidden': true, focusable: 'false',
+      },
+      h('rect', { x: 1.5, y: 3, width: 13, height: 10, rx: 2, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4 }),
+      h('path', { d: 'M4.5 6.5h7M4.5 9h4.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+    }
+
+    function ChevronIcon({ className }) {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 12, height: 12, className, 'aria-hidden': true, focusable: 'false',
+      }, h('path', { d: 'M4 6l4 4 4-4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    /**
+     * The composer's parse-level chip: shown only in Video mode sessions, it
+     * persists the user's choice through the settings service so every
+     * watch_video call starts from it.
+     */
+    function ParseLevelSeat({ sessionId, useSessions, useDocumentPortal, api, t }) {
+      const preset = useSessions((sessions) => sessions.byId?.[sessionId]?.projectionValues?.agentPreset)
+      const DocumentPortal = useDocumentPortal()
+      const [level, setLevel] = useState('auto')
+      const [open, setOpen] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [menuStyle, setMenuStyle] = useState(null)
+      const triggerRef = useRef(null)
+      const menuRef = useRef(null)
+      const levelRef = useRef(level)
+      levelRef.current = level
+      const visible = preset === 'video'
+
+      useEffect(() => {
+        let alive = true
+        if (visible) {
+          api.snapshot().then((snapshot) => {
+            if (alive) setLevel(normalizeParseLevel(snapshot?.settings?.parseLevel))
+          }, () => {})
+        }
+        return () => { alive = false }
+      }, [visible, api])
+
+      useEffect(() => {
+        if (!open) return undefined
+        const onPointerDown = (event) => {
+          if (triggerRef.current?.contains(event.target) || menuRef.current?.contains(event.target)) return
+          setOpen(false)
+        }
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            setOpen(false)
+            triggerRef.current?.focus()
+            return
+          }
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          const rows = menuRef.current?.querySelectorAll('[role="menuitemradio"]') ?? []
+          if (rows.length === 0) return
+          event.preventDefault()
+          const current = Array.prototype.indexOf.call(rows, document.activeElement)
+          const next = event.key === 'ArrowDown' ? (current + 1) % rows.length : (current - 1 + rows.length) % rows.length
+          rows[next].focus()
+        }
+        const onViewportChange = () => setOpen(false)
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        window.addEventListener('resize', onViewportChange)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+          window.removeEventListener('resize', onViewportChange)
+        }
+      }, [open])
+
+      useEffect(() => {
+        if (!open) return
+        const selected = menuRef.current?.querySelector('[aria-checked="true"]')
+        ;(selected ?? menuRef.current?.querySelector('[role="menuitemradio"]'))?.focus()
+      }, [open])
+
+      const toggle = () => {
+        if (busy) return
+        setOpen((value) => {
+          const next = !value
+          if (next) {
+            const rect = triggerRef.current?.getBoundingClientRect()
+            if (rect !== undefined) {
+              const width = Math.max(280, Math.round(rect.width))
+              setMenuStyle({
+                position: 'fixed',
+                left: `${Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - width - 8))}px`,
+                top: `${Math.round(rect.top - 6)}px`,
+                transform: 'translateY(-100%)',
+                width: `${width}px`,
+                maxWidth: 'calc(100vw - 16px)',
+              })
+            }
+            // The settings page may have changed the level since this chip mounted.
+            api.snapshot().then((snapshot) => {
+              setLevel(normalizeParseLevel(snapshot?.settings?.parseLevel))
+            }, () => {})
+          }
+          return next
+        })
+      }
+
+      const choose = async (value) => {
+        setOpen(false)
+        if (value === levelRef.current) return
+        setBusy(true)
+        setError('')
+        try {
+          const settings = await api.updateSettings({ parseLevel: value })
+          setLevel(normalizeParseLevel(settings?.parseLevel ?? value))
+        } catch (problem) {
+          setError(problem?.message ?? t('actionFailed'))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const current = PARSE_LEVEL_OPTIONS.find((option) => option.value === level) ?? PARSE_LEVEL_OPTIONS[0]
+      const currentLabel = t(current.labelKey)
+      const style = h('style', null, PARSE_SEAT_CSS)
+      if (!visible) return style
+
+      return h(React.Fragment, null,
+        style,
+        h('button', {
+          ref: triggerRef,
+          type: 'button',
+          className: 'dsh-vm-parse-seat',
+          'data-level': level,
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+          'aria-label': `${t('parseLevel')}: ${currentLabel}`,
+          title: error !== '' ? error : t('parseLevelSeatHint'),
+          disabled: busy,
+          onClick: toggle,
+        },
+        h(ParseLevelIcon, { className: 'dsh-vm-parse-seat-icon' }),
+        h('span', { className: 'dsh-vm-parse-seat-label' }, `${t('parseLevel')} · ${currentLabel}`),
+        h(ChevronIcon, { className: 'dsh-vm-parse-chevron' })),
+        open && menuStyle !== null && h(DocumentPortal, null,
+          h('div', {
+            ref: menuRef,
+            className: 'dsh-vm-parse-menu',
+            role: 'menu',
+            'aria-label': t('parseLevel'),
+            tabIndex: -1,
+            style: menuStyle,
+          },
+          PARSE_LEVEL_OPTIONS.map((option) => h('button', {
+            key: option.value,
+            type: 'button',
+            className: 'dsh-vm-parse-option',
+            role: 'menuitemradio',
+            'aria-checked': option.value === level,
+            tabIndex: -1,
+            disabled: busy,
+            onClick: () => void choose(option.value),
+          },
+          h('span', { className: 'dsh-vm-parse-check', 'aria-hidden': true }, '✓'),
+          h('span', { className: 'dsh-vm-parse-option-body' },
+            h('span', { className: 'dsh-vm-parse-option-name' }, t(option.labelKey)),
+            h('span', { className: 'dsh-vm-parse-option-desc' }, t(option.descKey))))),
+          error !== '' ? h('div', { className: 'dsh-vm-parse-error', role: 'alert' }, error) : null)))
+    }
+
     return {
       inject: ['slots', 'sessions', 'conversation', 'inputTriggers', 'locale', 'remote', 'typert'],
       apply(ctx) {
@@ -2083,8 +2313,18 @@ window.__ModuleLoader__.load({
           locale: VIDEO_MODE_LOCALE_NS,
           inject: () => ({ api, t }),
         }, VideoSettingsSection))
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
+          id: 'dsh-video-mode-parse-level',
+          order: 12,
+          locale: VIDEO_MODE_LOCALE_NS,
+          inject: () => ({ api, t }),
+        }, ParseLevelSeat))
       },
       __test: {
+        PARSE_LEVEL_OPTIONS,
+        normalizeParseLevel,
+        ParseLevelSeat,
         findVideoLink,
         describeVideoUrl,
         douyinShareCaption,
