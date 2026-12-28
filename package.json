@@ -1,6 +1,6 @@
 {
   "name": "dsh-video-mode",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "type": "module",
   "description": "Video mode for DSH: watch whole Bilibili and Douyin videos, store verifiable tutorial plans, and help carry them out with available tools.",
   "license": "MIT",

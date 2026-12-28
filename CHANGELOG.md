@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.0 — 2026-12-28
+
+- Added an **Efficient** parse level (composer menu + `efficientStudy`): the lowest-token way to read a video. It extracts cheap 640px overview candidates and keeps only frames that actually change (8×8 gray fingerprint dedup), so frame count follows visual change rather than duration — up to ~40 distinct frames, or ~16 anchors when a text channel carries the content.
+- Adaptive text-first channel selection: platform subtitles first, then narration transcript when a speech provider is configured, otherwise frames alone. The probe reports which channel applies (`subtitle` / `transcript` / `visual`) and the efficient frame bounds before the user agrees.
+- Optional on-screen OCR: when a `tesseract` engine is on PATH, text-heavy frames are also returned as text; absent engines are skipped gracefully.
+- On-demand detail: efficient overview frames are low-res; re-view a specific segment with `start`/`end` at Standard/Auto level to return to 1600px high resolution. Pure continuously-changing visuals honestly report that they cannot be compressed by an order of magnitude.
+
 ## 1.11.0 — 2026-12-28
 
 - Added a **Parse level** menu to the composer (Video mode only): Auto, Standard, and Dense. The choice is persisted in video-mode settings and becomes the default for every `watch_video` call.

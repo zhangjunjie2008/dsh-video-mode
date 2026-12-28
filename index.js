@@ -14,7 +14,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.11.0'
+} from './watch-core.js?v=1.12.0'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-store.js'
 import { PARSE_LEVELS } from './settings-store.js'
 
@@ -57,6 +57,7 @@ const FRAME_SCHEMA = {
     label: { type: 'string' },
     path: { type: 'string' },
     image: IMAGE_SCHEMA,
+    ocrText: { type: 'string' },
   },
   required: ['time', 'label', 'path'],
 }
@@ -144,8 +145,29 @@ const PROBE_SCHEMA = {
     denseCalls: { type: 'integer' },
     denseIntervalSeconds: { type: 'number' },
     audioMinutes: { type: 'number' },
+    hasSubtitle: { type: 'boolean' },
+    speechAvailable: { type: 'boolean' },
+    channel: { type: 'string', enum: ['subtitle', 'transcript', 'visual'] },
+    efficientOverviewWidth: { type: 'integer' },
+    efficientMaxCandidates: { type: 'integer' },
+    efficientMaxFrames: { type: 'integer' },
   },
   required: ['kind', 'durationSeconds', 'durationLabel', 'longVideo', 'requiresConfirmation'],
+}
+
+const EFFICIENT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    candidates: { type: 'integer' },
+    kept: { type: 'integer' },
+    dropped: { type: 'integer' },
+    overviewWidth: { type: 'integer' },
+    candidateInterval: { type: 'number' },
+    channel: { type: 'string', enum: ['subtitle', 'transcript', 'visual'] },
+    ocrUsed: { type: 'boolean' },
+  },
+  required: ['candidates', 'kept', 'dropped', 'overviewWidth', 'candidateInterval', 'channel', 'ocrUsed'],
 }
 
 const OUTPUT_SCHEMA = {
@@ -172,6 +194,7 @@ const OUTPUT_SCHEMA = {
     frames: { type: 'array', items: FRAME_SCHEMA },
     progress: PROGRESS_SCHEMA,
     probe: PROBE_SCHEMA,
+    efficient: EFFICIENT_SCHEMA,
     parseLevel: { type: 'string', enum: [...PARSE_LEVELS] },
     library: LIBRARY_SCHEMA,
     speech: SPEECH_SCHEMA,
@@ -252,6 +275,11 @@ const WATCH_PARAMETERS = {
       description:
         '高密度分段解析（精细等级）：按全片时长固定采样间隔（目标约 300 帧，视频越长间隔越大，最长 60 秒一帧），每次调用返回最多 20 帧，并用 progress.nextStart 续看，直到 complete=true。不会随视频变长而拉大间隔到漏掉大段内容，但调用次数和消耗明显更多。必须逐段续看直到完成，不要中途停下。超过 60 分钟或无法确定时长时同样需要 acceptLongVideo:true。',
     },
+    efficientStudy: {
+      type: 'boolean',
+      description:
+        '省 token 的高效解析（高效等级）：先用低分辨率（640px）候选帧按画面变化去重，只保留真正不同的画面（最多约 40 帧；有字幕/转写时只留约 16 张锚点），帧数正比于画面变化而非时长。有字幕或旁白转写时以文本为主。若本机有 OCR 引擎还会把画面文字抽成文本。一次调用覆盖 start~end；要看清某个时刻的细节，用 start/end 定位该段并以标准/自动等级重看（回到 1600px 高清）。纯连续快变画面省不了一个量级，结果会如实说明。超过 60 分钟或无法确定时长时同样需要 acceptLongVideo:true。',
+    },
     probeOnly: {
       type: 'boolean',
       description:
@@ -272,7 +300,7 @@ const WATCH_DESCRIPTION = [
   '结果里的 type 会标明 video / note / audio / page 等类型；抖音图文笔记不要按视频抽帧或总结时间轴，直接阅读返回的图片。',
   '教程、讲解、操作演示类：用户确认完整解析后传 fullStudy=true（建议同时 transcribe=true），一次调用会从 start 覆盖到片尾，并返回最多约 90~120 张按时间排序的画面（短片会更少）；不再依赖逐批续看。开启 fullStudy 后忽略 end、frames、maxFrames，调用会更慢且更耗图片 token。',
   '超过 60 分钟或无法确定时长的视频不是不能解析：未得到用户明确同意时只返回探测结果；用户同意后再传 acceptLongVideo=true。单次 fullStudy 仍按约 90~120 帧覆盖时间轴；更细的覆盖可用分页或分段，并会再增加消耗。',
-  '解析等级由用户在输入框左下角的「解析等级」菜单里决定，并随设置写入每次调用：自动=按下面的默认流程；标准=默认 fullStudy:true（单次约 90~120 帧）；精细=默认 denseStudy:true（分段高密度，约 300 帧，多次调用）。结果里的 parseLevel 会标明本次实际使用的等级。等级为精细时，每段返回后先把该段内容记入笔记，再带 start=progress.nextStart 和 denseStudy:true 继续下一段，直到 complete=true，不要只看前几段就总结。',
+  '解析等级由用户在输入框左下角的「解析等级」菜单里决定，并随设置写入每次调用：自动=按下面的默认流程；标准=默认 fullStudy:true（单次约 90~120 帧）；精细=默认 denseStudy:true（分段高密度，约 300 帧，多次调用）；高效=默认 efficientStudy:true（低分辨率去重概览，最省 token）。结果里的 parseLevel 会标明本次实际使用的等级。等级为精细时，每段返回后先把该段内容记入笔记，再带 start=progress.nextStart 和 denseStudy:true 继续下一段，直到 complete=true，不要只看前几段就总结。高效等级返回的是去重概览帧，需要细节时按结果提示用 start/end 重看该段。',
   '普通观看或只需要摘要时不要开 fullStudy：结果里的 progress 给出本批覆盖区间、是否 complete 和下一批 nextStart；complete=false 时必须带 start=nextStart 继续调用，直到 complete=true。',
   'fullStudy 和普通批次都必须检查 progress.complete；成功时 progress.mode=study、batch 是本次全片画面数。关键操作段还可以用 start/end 加 interval=2~5 再细看。',
   '看完教程后用 video_notes（action=save）保存结构化执行计划：先保存 summary、goal、prerequisites，再每次最多 2 步分批保存 executionSteps；步骤多时后续调用传 appendExecutionSteps=true。每步写清视频时间点、操作、目标、输入、预期结果、验收方式、失败处理和状态，字段保持简短、引用用中文引号。以后用户说“按那个视频做”时先 action=read 读回计划。',
@@ -512,11 +540,13 @@ function toValue(info) {
       label: frame.label,
       path: frame.path,
       ...(frame.image === undefined ? {} : { image: frame.image }),
+      ...(frame.ocrText === undefined ? {} : { ocrText: frame.ocrText }),
     })),
     notes: info.notes ?? [],
   }
   if (info.progress !== undefined) value.progress = info.progress
   if (info.probe !== undefined) value.probe = info.probe
+  if (info.efficient !== undefined) value.efficient = info.efficient
   if (info.parseLevel !== undefined) value.parseLevel = info.parseLevel
   if (info.library !== undefined) value.library = info.library
   if (info.speech !== undefined) value.speech = info.speech
@@ -789,6 +819,7 @@ export function apply(ctx, config = {}) {
       const parseLevel = PARSE_LEVELS.includes(settings.parseLevel) ? settings.parseLevel : 'auto'
       const denseStudy = args.denseStudy ?? parseLevel === 'dense'
       const fullStudy = args.fullStudy ?? parseLevel === 'standard'
+      const efficientStudy = args.efficientStudy ?? parseLevel === 'efficient'
       const info = await watchVideo(
         {
           ...args,
@@ -796,6 +827,7 @@ export function apply(ctx, config = {}) {
           denseMaxFrames: args.maxFrames ?? DENSE_FRAMES_PER_CALL,
           denseStudy,
           fullStudy,
+          efficientStudy,
           parseLevel,
           comments: args.comments !== undefined ? args.comments : settings.comments,
           danmaku: args.danmaku !== undefined ? args.danmaku : settings.danmaku,

@@ -36,6 +36,14 @@ const DENSE_TARGET_FRAMES = 300
 const DENSE_MAX_INTERVAL_SECONDS = 60
 /** Frames per dense segment unless the caller names its own batch size. */
 export const DENSE_FRAMES_PER_CALL = 20
+/** Efficient mode: cheap overview frames, deduplicated by visual change. */
+const EFFICIENT_OVERVIEW_WIDTH = 640
+const EFFICIENT_MAX_CANDIDATES = 64
+const EFFICIENT_MAX_FRAMES = 40
+/** With a text channel carrying the content, fewer visual anchors are needed. */
+const EFFICIENT_TEXT_ANCHORS = 16
+/** Mean absolute difference (0-255) of the 8x8 gray fingerprint above which a frame counts as changed. */
+const EFFICIENT_CHANGE_THRESHOLD = 8
 /** Longer videos are not refused; they need explicit user approval before parsing. */
 const LONG_VIDEO_SECONDS = 60 * 60
 const FRAME_WIDTH = 1600
@@ -1443,6 +1451,26 @@ async function framesLookBlack(frames, ffmpegPath, signal) {
   }
 }
 
+/** 8x8 grayscale fingerprint (64 bytes) of a frame, reused for change-based dedup. */
+async function frameGrayVector(file, ffmpegPath, signal) {
+  const result = await runProcessOutput(
+    ffmpegPath,
+    ['-v', 'error', '-i', file, '-vf', 'scale=8:8:flags=area,format=gray', '-frames:v', '1', '-f', 'rawvideo', '-'],
+    15000,
+    signal,
+  )
+  if (result.code !== 0 || result.stdout.length < 64) return null
+  return result.stdout.subarray(0, 64)
+}
+
+/** Mean absolute pixel difference (0-255) between two 8x8 gray fingerprints. */
+function grayDistance(a, b) {
+  if (a === null || b === null) return 255
+  let sum = 0
+  for (let i = 0; i < 64; i += 1) sum += Math.abs(a[i] - b[i])
+  return sum / 64
+}
+
 /* ------------------------------------------------------------------ Speech */
 
 /** Rebuild a strict 44-byte-header 16 kHz mono PCM16 WAV from ffmpeg's output (drops LIST/INFO chunks). */
@@ -1785,7 +1813,7 @@ function estimatePagedCoverage(input, total, planner = planCoverage, framesPerCa
   return { frames, calls, framesPerCall }
 }
 
-const PARSE_LEVEL_LABELS = { auto: '自动', standard: '标准', dense: '精细' }
+const PARSE_LEVEL_LABELS = { auto: '自动', standard: '标准', dense: '精细', efficient: '高效' }
 
 /** Human-readable name of the user's composer parse-level choice. */
 export function parseLevelLabel(level) {
@@ -1819,6 +1847,18 @@ export function buildVideoProbe(input, info) {
     longVideo,
     requiresConfirmation: media && (longVideo || unknownDuration) && input.acceptLongVideo !== true,
   }
+  const hasSubtitle = typeof info.subtitle === 'string' && info.subtitle !== ''
+  const speechAvailable = input.speechAvailable === true
+  const earlyTranscribe = input.transcribeMode ?? (input.transcribe === true ? 'always' : 'off')
+  if (media) {
+    probe.hasSubtitle = hasSubtitle
+    probe.speechAvailable = speechAvailable
+    probe.channel = hasSubtitle
+      ? 'subtitle'
+      : speechAvailable && (earlyTranscribe === 'always' || earlyTranscribe === 'auto')
+        ? 'transcript'
+        : 'visual'
+  }
   if (imageCount > 0) probe.imageCount = imageCount
   if (kind === 'video' && duration > 0) {
     const study = planStudyCoverage(input, duration, input.targetFrames)
@@ -1842,6 +1882,9 @@ export function buildVideoProbe(input, info) {
     probe.denseCalls = dense.calls
     probe.denseIntervalSeconds = Number(clamp(duration / DENSE_TARGET_FRAMES, 0.5, DENSE_MAX_INTERVAL_SECONDS).toFixed(2))
     probe.audioMinutes = Number((duration / 60).toFixed(1))
+    probe.efficientOverviewWidth = EFFICIENT_OVERVIEW_WIDTH
+    probe.efficientMaxCandidates = EFFICIENT_MAX_CANDIDATES
+    probe.efficientMaxFrames = probe.channel !== 'visual' ? EFFICIENT_TEXT_ANCHORS : EFFICIENT_MAX_FRAMES
   } else if (kind === 'audio' && duration > 0) {
     probe.audioMinutes = Number((duration / 60).toFixed(1))
   }
@@ -1868,25 +1911,32 @@ function minimizeProbeInfo(info) {
  * Extract frames at the requested timestamps from a remote video without
  * downloading the whole file. Frames are written into `frameDir` and kept.
  */
-export async function extractFrames(videoUrl, headers, info, { times, frameDir, saveImage, signal, ffmpegPath }) {
+export async function extractFrames(
+  videoUrl,
+  headers,
+  info,
+  { times, frameDir, saveImage, signal, ffmpegPath, width = FRAME_WIDTH, attach = true, collectNotes = true },
+) {
   if (videoUrl === '' || videoUrl === undefined || times.length === 0) return []
   const dir = frameDir ?? join(tmpdir(), `dsh-watch-${randomUUID()}`)
   await mkdir(dir, { recursive: true })
   const tasks = times.map((time, index) => ({ index, time }))
+  // Width-aware cache tag; width 1600 keeps the historical `w1600q2` name so old frames still hit.
+  const cacheTag = `w${width}q2`
 
   const settled = await mapLimit(tasks, 4, async (task) => {
-    const file = join(dir, `frame-${FRAME_CACHE_TAG}-${String(Math.round(task.time * 10)).padStart(7, '0')}.jpg`)
+    const file = join(dir, `frame-${cacheTag}-${String(Math.round(task.time * 10)).padStart(7, '0')}.jpg`)
     let lastError = ''
     // Reuse a frame already extracted in an earlier call (no network, no ffmpeg).
     try {
       if ((await stat(file)).size >= 64) {
         const frame = { time: Number(task.time.toFixed(1)), path: file, label: fmtTime(task.time) }
-        if (saveImage !== undefined) {
+        if (attach && saveImage !== undefined) {
           try {
             const data = await readFile(file)
             const ref = await saveImage(
               data,
-              `watch-${info.platform}-${FRAME_CACHE_TAG}-${task.time.toFixed(1).replace('.', '_')}.jpg`,
+              `watch-${info.platform}-${cacheTag}-${task.time.toFixed(1).replace('.', '_')}.jpg`,
             )
             if (ref !== null && ref !== undefined) frame.image = ref
           } catch (error) {
@@ -1924,7 +1974,7 @@ export async function extractFrames(videoUrl, headers, info, { times, frameDir, 
           '-frames:v',
           '1',
           '-vf',
-          `scale='min(${FRAME_WIDTH},iw)':-2:flags=lanczos`,
+          `scale='min(${width},iw)':-2:flags=lanczos`,
           '-q:v',
           '2',
           file,
@@ -1939,12 +1989,12 @@ export async function extractFrames(videoUrl, headers, info, { times, frameDir, 
             continue
           }
           const frame = { time: Number(task.time.toFixed(1)), path: file, label: fmtTime(task.time) }
-          if (saveImage !== undefined) {
+          if (attach && saveImage !== undefined) {
             try {
               const data = await readFile(file)
               const ref = await saveImage(
                 data,
-                `watch-${info.platform}-${FRAME_CACHE_TAG}-${task.time.toFixed(1).replace('.', '_')}.jpg`,
+                `watch-${info.platform}-${cacheTag}-${task.time.toFixed(1).replace('.', '_')}.jpg`,
               )
               if (ref !== null && ref !== undefined) frame.image = ref
             } catch (error) {
@@ -1967,7 +2017,7 @@ export async function extractFrames(videoUrl, headers, info, { times, frameDir, 
   for (const item of settled) {
     if (item.path !== '') frames.push(item)
   }
-  if (failed.length > 0) {
+  if (collectNotes && failed.length > 0) {
     const times = failed.slice(0, 4).map((item) => fmtTime(item.time)).join('、')
     info.notes.push(
       `画面抽取失败 ${failed.length} 张（${times}${failed.length > 4 ? ' 等' : ''}）：` +
@@ -1976,6 +2026,135 @@ export async function extractFrames(videoUrl, headers, info, { times, frameDir, 
   }
   frames.sort((a, b) => a.time - b.time)
   return frames
+}
+
+/**
+ * Plan candidate samples for efficient mode. Candidates are denser than the
+ * final output; extractEfficientFrames then keeps only visually distinct ones.
+ */
+export function planEfficientCoverage(input, duration) {
+  const total = Number(duration) || 0
+  const start = clamp(Number(input.start ?? 0) || 0, 0, Math.max(0, total - 0.05))
+  const end = total > 0 ? total : start + 60
+  const span = Math.max(0.1, end - start)
+  const count = Math.min(EFFICIENT_MAX_CANDIDATES, Math.max(1, Math.ceil(span / 0.5)))
+  const interval = span / count
+  const times = Array.from({ length: count }, (_, index) => start + (index + 0.5) * interval)
+  const complete = total > 0 && end >= total - 0.05
+  return {
+    mode: 'efficient',
+    times,
+    interval,
+    from: start,
+    to: end,
+    scopeEnd: end,
+    complete,
+    nextStart: complete ? null : end,
+  }
+}
+
+let tesseractProbe
+/** Whether an OCR engine is on PATH; probed once and cached. Absent means OCR is skipped. */
+async function tesseractAvailable() {
+  if (tesseractProbe === undefined) {
+    tesseractProbe = runProcess('tesseract', ['--version'], 8000)
+      .then((result) => result.code === 0)
+      .catch(() => false)
+  }
+  return tesseractProbe
+}
+
+/** Optional OCR of one frame; returns extracted text or null when unavailable/empty. */
+async function ocrFrameText(file, signal) {
+  try {
+    const result = await runProcessOutput('tesseract', [file, 'stdout', '--psm', '6'], 20000, signal)
+    if (result.code !== 0) return null
+    const text = result.stdout.toString('utf8').replace(/\s+/gu, ' ').trim()
+    return text.length >= 8 ? text : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Efficient visual sampling: extract cheap overview candidates, keep only frames
+ * that actually change (8x8 gray fingerprint), optionally OCR text-heavy frames.
+ * Frame count follows visual change, not duration.
+ */
+export async function extractEfficientFrames(
+  videoUrl,
+  headers,
+  info,
+  { times, frameDir, saveImage, signal, ffmpegPath, interval = 0, textChannel = 'visual' },
+) {
+  const candidates = await extractFrames(videoUrl, headers, info, {
+    times,
+    frameDir,
+    saveImage,
+    signal,
+    ffmpegPath,
+    width: EFFICIENT_OVERVIEW_WIDTH,
+    attach: false,
+    collectNotes: false,
+  })
+  const usable = candidates.filter((frame) => frame.path !== '')
+  const vectors = await mapLimit(usable, 3, (frame) => frameGrayVector(frame.path, ffmpegPath, signal))
+
+  const kept = []
+  let lastVector = null
+  usable.forEach((frame, index) => {
+    const vector = vectors[index]
+    const changed = kept.length === 0 || grayDistance(lastVector, vector) > EFFICIENT_CHANGE_THRESHOLD
+    if (changed) {
+      kept.push(frame)
+      lastVector = vector
+    }
+  })
+  // Always keep the final candidate so the end of the range is represented.
+  const last = usable[usable.length - 1]
+  if (last !== undefined && !kept.includes(last)) kept.push(last)
+
+  const maxKept = textChannel !== 'visual' ? EFFICIENT_TEXT_ANCHORS : EFFICIENT_MAX_FRAMES
+  let selected = kept
+  if (kept.length > maxKept) {
+    selected = Array.from({ length: maxKept }, (_, i) => kept[Math.round((i * (kept.length - 1)) / (maxKept - 1))])
+  }
+
+  const ocrEnabled = await tesseractAvailable()
+  const frames = []
+  for (const frame of selected) {
+    const out = { time: frame.time, path: frame.path, label: fmtTime(frame.time) }
+    if (saveImage !== undefined) {
+      try {
+        const data = await readFile(frame.path)
+        const ref = await saveImage(
+          data,
+          `watch-${info.platform}-w${EFFICIENT_OVERVIEW_WIDTH}q2-${frame.time.toFixed(1).replace('.', '_')}.jpg`,
+        )
+        if (ref !== null && ref !== undefined) out.image = ref
+      } catch (error) {
+        out.saveError = truncate(String(error?.message ?? error), 160)
+      }
+    }
+    if (ocrEnabled) {
+      const text = await ocrFrameText(frame.path, signal)
+      if (text !== null) out.ocrText = truncate(text, 1200)
+    }
+    frames.push(out)
+  }
+  frames.sort((a, b) => a.time - b.time)
+  return {
+    frames,
+    meta: {
+      candidates: usable.length,
+      kept: frames.length,
+      dropped: Math.max(0, usable.length - frames.length),
+      overviewWidth: EFFICIENT_OVERVIEW_WIDTH,
+      candidateInterval: Number(interval.toFixed(2)),
+      channel: textChannel,
+      ocrUsed: ocrEnabled && frames.some((frame) => frame.ocrText !== undefined),
+    },
+  }
 }
 
 /** Run async tasks with a fixed concurrency, preserving order. */
@@ -2062,6 +2241,18 @@ export function renderValue(info) {
             `每次最多 ${probe.denseFramesPerCall} 帧，约 ${probe.denseCalls} 次调用；消耗明显更高。`,
         )
       }
+      if (probe.efficientMaxFrames !== undefined) {
+        const channelText =
+          probe.channel === 'subtitle'
+            ? '有平台字幕，以字幕为主、画面只留锚点'
+            : probe.channel === 'transcript'
+              ? '有旁白转写可用，以转写为主、画面只留锚点'
+              : '无文本通道，按画面变化去重抽帧'
+        lines.push(
+          `高效方案（省 token）：${probe.efficientOverviewWidth}px 概览，最多约 ${probe.efficientMaxFrames} 帧` +
+            `（候选 ${probe.efficientMaxCandidates} 帧按变化去重，实际通常更少）；${channelText}。`,
+        )
+      }
       if (probe.audioMinutes > 0) {
         lines.push(`如开启转写：音频约 ${probe.audioMinutes} 分钟，由所配置的语音识别服务计费。`)
       }
@@ -2087,9 +2278,10 @@ export function renderValue(info) {
     const total = progress.videoDuration > 0 ? fmtTime(progress.videoDuration) : '未知'
     const study = progress.mode === 'study'
     const dense = progress.mode === 'dense'
+    const efficient = progress.mode === 'efficient'
     lines.push(
       '',
-      `${study ? '全片学习进度' : dense ? '高密度解析进度' : '覆盖进度'}：${fmtTime(progress.from)}–${fmtTime(progress.to)} / 全片 ${total}` +
+      `${study ? '全片学习进度' : dense ? '高密度解析进度' : efficient ? '高效解析进度' : '覆盖进度'}：${fmtTime(progress.from)}–${fmtTime(progress.to)} / 全片 ${total}` +
         (type === 'audio'
           ? '（纯音频，无画面）'
           : `（${study ? '共' : '本批'} ${progress.batch} 帧，约每 ${progress.interval}s 一帧）`),
@@ -2102,7 +2294,9 @@ export function renderValue(info) {
             ? '全片时间轴已在本次学习调用中按顺序覆盖完；关键细节需要更清楚时，可带 start/end 和 interval=2~5 再看那一段。'
             : dense
               ? '全片已按用户选择的高密度分段解析完。'
-              : '全片时间轴已覆盖；关键段需要更细的画面时可以再用 interval=2 重看。',
+              : efficient
+                ? '全片已按高效模式去重概览覆盖完；要看清某个时刻，用 start/end 定位该段以标准/自动等级重看（回到 1600px 高清）。'
+                : '全片时间轴已覆盖；关键段需要更细的画面时可以再用 interval=2 重看。',
       )
     } else if (progress.nextStart !== null) {
       lines.push(
@@ -2189,6 +2383,9 @@ export function renderValue(info) {
         text: `—— ${visualNoun} ${index + 1}/${frames.length} · ${frame.label} · 已保存：${frame.path} ——`,
       })
     }
+    if (typeof frame.ocrText === 'string' && frame.ocrText !== '') {
+      blocks.push({ type: 'text', text: `画面文字（OCR，${frame.label}）：${frame.ocrText}` })
+    }
   }
   return blocks
 }
@@ -2239,6 +2436,7 @@ export async function watchVideo(
     const mediaInfo = info.type === 'video' || info.type === 'audio'
     const longOrUnknown =
       mediaInfo && (!(Number(info.duration) > 0) || Number(info.duration) > LONG_VIDEO_SECONDS)
+    input.speechAvailable = speech !== undefined
     if (probeOnly || (longOrUnknown && input.acceptLongVideo !== true)) {
       stage = '生成时长与消耗探测'
       info.probe = buildVideoProbe(input, info)
@@ -2272,16 +2470,28 @@ export async function watchVideo(
       return info
     }
 
+    const efficient = input.efficientStudy === true && info.type === 'video'
     const dense = input.denseStudy === true && info.type === 'video'
     const study = input.fullStudy === true && (info.type === 'video' || info.type === 'audio')
-    const plan = dense
-      ? planDenseCoverage(input, info.duration)
-      : study
-        ? planStudyCoverage(input, info.duration, input.targetFrames)
-        : planCoverage(input, info.duration)
-    if (dense) info.parseLevel = 'dense'
+    const plan = efficient
+      ? planEfficientCoverage(input, info.duration)
+      : dense
+        ? planDenseCoverage(input, info.duration)
+        : study
+          ? planStudyCoverage(input, info.duration, input.targetFrames)
+          : planCoverage(input, info.duration)
+    if (efficient) info.parseLevel = 'efficient'
+    else if (dense) info.parseLevel = 'dense'
     else if (study) info.parseLevel = 'standard'
     else info.parseLevel = 'auto'
+    // Which cheap channel carries the content: platform subtitle, narration transcript, or frames alone.
+    const earlyTranscribe = input.transcribeMode ?? (input.transcribe === true ? 'always' : 'off')
+    const textChannel =
+      typeof info.subtitle === 'string' && info.subtitle !== ''
+        ? 'subtitle'
+        : speech !== undefined && (earlyTranscribe === 'always' || earlyTranscribe === 'auto')
+          ? 'transcript'
+          : 'visual'
     if (study && !(Number(info.duration) > 0)) {
       info.notes.push('未能探测到视频时长，无法确认已经覆盖全片；请继续检查或改用可获取时长的来源。')
     }
@@ -2327,13 +2537,39 @@ export async function watchVideo(
     if (info.type !== 'audio' && info.videoUrl !== undefined && info.videoUrl !== '' && plan.times.length > 0) {
       stage = '抽帧'
       try {
-        info.frames = await extractFrames(info.videoUrl, info.videoHeaders ?? {}, info, {
-          times: plan.times,
-          frameDir: join(libraryDir(target), 'frames'),
-          saveImage,
-          signal,
-          ffmpegPath,
-        })
+        if (efficient) {
+          const result = await extractEfficientFrames(info.videoUrl, info.videoHeaders ?? {}, info, {
+            times: plan.times,
+            frameDir: join(libraryDir(target), 'frames'),
+            saveImage,
+            signal,
+            ffmpegPath,
+            interval: plan.interval,
+            textChannel,
+          })
+          info.frames = result.frames
+          info.efficient = result.meta
+          if (info.progress !== undefined) info.progress.batch = result.frames.length
+          const channelNote =
+            textChannel === 'subtitle'
+              ? '以平台字幕为主，画面只留锚点'
+              : textChannel === 'transcript'
+                ? '以旁白转写为主，画面只留锚点'
+                : '无可用文本通道，按画面变化去重抽帧'
+          info.notes.push(
+            `高效解析：候选 ${result.meta.candidates} 帧，去重后保留 ${result.meta.kept} 帧` +
+              `（${result.meta.overviewWidth}px 概览，${channelNote}）。` +
+              '需要看清某个时刻的细节时，用 start/end 定位该段并以标准/自动等级重看（会回到 1600px 高清）。',
+          )
+        } else {
+          info.frames = await extractFrames(info.videoUrl, info.videoHeaders ?? {}, info, {
+            times: plan.times,
+            frameDir: join(libraryDir(target), 'frames'),
+            saveImage,
+            signal,
+            ffmpegPath,
+          })
+        }
       } catch (error) {
         info.notes.push(`抽帧失败：${truncate(error?.message ?? String(error), 200)}`)
       }

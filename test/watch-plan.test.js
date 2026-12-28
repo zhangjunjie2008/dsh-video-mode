@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import {
   buildVideoProbe,
   listVideoLibrary,
+  planEfficientCoverage,
   planDenseCoverage,
   planCoverage,
   planStudyCoverage,
@@ -122,6 +123,42 @@ test('dense coverage keeps a fixed interval and resumes until the whole video is
   assert.equal(veryLong.times.length, 20)
   const capped = planDenseCoverage({}, 100 * 3600)
   assert.equal(capped.interval, 60)
+})
+
+test('efficient coverage samples bounded candidates and covers the range in one pass', () => {
+  const plan = planEfficientCoverage({}, 3600)
+  assert.equal(plan.mode, 'efficient')
+  assert.ok(plan.times.length <= 64)
+  assert.ok(plan.times.length > 1)
+  assert.equal(plan.complete, true)
+  assert.equal(plan.nextStart, null)
+  assert.equal(plan.to, 3600)
+  const short = planEfficientCoverage({}, 4)
+  assert.ok(short.times.length <= 8)
+  assert.equal(short.complete, true)
+})
+
+test('probe reports the efficient channel and bounds from subtitle/speech availability', () => {
+  const visual = buildVideoProbe({ parseLevel: 'efficient' }, { type: 'video', duration: 3600, subtitle: '' })
+  assert.equal(visual.channel, 'visual')
+  assert.equal(visual.efficientMaxFrames, 40)
+  assert.equal(visual.efficientOverviewWidth, 640)
+  assert.equal(visual.hasSubtitle, false)
+
+  const subtitled = buildVideoProbe(
+    { parseLevel: 'efficient' },
+    { type: 'video', duration: 3600, subtitle: '大家好' },
+  )
+  assert.equal(subtitled.channel, 'subtitle')
+  assert.equal(subtitled.efficientMaxFrames, 16)
+
+  const spoken = buildVideoProbe(
+    { parseLevel: 'efficient', speechAvailable: true, transcribe: true },
+    { type: 'video', duration: 3600, subtitle: '' },
+  )
+  assert.equal(spoken.channel, 'transcript')
+  assert.equal(spoken.efficientMaxFrames, 16)
+  assert.equal(spoken.speechAvailable, true)
 })
 
 test('probe output states that nothing was watched and asks for consent', () => {

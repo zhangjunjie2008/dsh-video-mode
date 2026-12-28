@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 const FRAME_CHOICES = new Set([8, 12, 16])
 const DENSITY_CHOICES = new Set(['auto', 'fine'])
 /** How thoroughly a video is parsed by default; chosen by the user in the composer. */
-export const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense'])
+export const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense', 'efficient'])
 const TRANSCRIBE_CHOICES = new Set(['off', 'auto', 'always'])
 const BOOLEAN_FIELDS = ['comments', 'danmaku', 'subtitles', 'desktopEnabled']
 
@@ -65,7 +65,7 @@ export function validateSettingsPatch(patch) {
       if (!DENSITY_CHOICES.has(value)) throw new Error('看片密度必须是 auto 或 fine')
       accepted[key] = value
     } else if (key === 'parseLevel') {
-      if (!PARSE_LEVELS.includes(value)) throw new Error('解析等级必须是 auto、standard 或 dense')
+      if (!PARSE_LEVELS.includes(value)) throw new Error('解析等级必须是 auto、standard、dense 或 efficient')
       accepted[key] = value
     } else if (key === 'transcribeMode') {
       if (!TRANSCRIBE_CHOICES.has(value)) throw new Error('旁白转写必须是 off、auto 或 always')

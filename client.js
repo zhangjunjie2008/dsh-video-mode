@@ -623,6 +623,8 @@ window.__ModuleLoader__.load({
       parseLevelAutoDesc: '先探测时长和预计消耗，短片按批看，教程类单次全片学习，超过 60 分钟先征求同意。',
       parseLevelStandardDesc: '单次调用覆盖全片，约 90–120 帧；视频越长，每帧间隔越大。',
       parseLevelDenseDesc: '分段高密度，目标约 300 帧、每段最多 20 帧，多次调用直到覆盖全片；消耗明显更多。',
+      parseLevelEfficient: '高效',
+      parseLevelEfficientDesc: '最省 token：低分辨率按画面变化去重，有字幕/转写时以文本为主；细节再按需高清重看。',
       parseLevelSeatHint: '选择视频解析等级',
       parseLevelChanged: '解析等级已切换',
       transcribe: '旁白转写',
@@ -804,6 +806,8 @@ window.__ModuleLoader__.load({
       parseLevelAutoDesc: 'Probe duration and cost first; short clips paginate, tutorials get one full-study pass, videos over 60 minutes ask first.',
       parseLevelStandardDesc: 'One call covers the whole video with roughly 90–120 frames; longer videos mean wider gaps between frames.',
       parseLevelDenseDesc: 'Segmented high density: about 300 frames, at most 20 per call, several calls until complete; noticeably more usage.',
+      parseLevelEfficient: 'Efficient',
+      parseLevelEfficientDesc: 'Lowest token use: low-res frames deduplicated by visual change, text-first when subtitles/transcript exist; re-view details in high res on demand.',
       parseLevelSeatHint: 'Choose the video parse level',
       parseLevelChanged: 'Parse level updated',
       transcribe: 'Narration transcription',
@@ -2044,11 +2048,12 @@ window.__ModuleLoader__.load({
     }
 
     /** The user's parse-level choice, mirrored from settings-store.js for the browser. */
-    const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense'])
+    const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense', 'efficient'])
     const PARSE_LEVEL_OPTIONS = Object.freeze([
       { value: 'auto', labelKey: 'parseLevelAuto', descKey: 'parseLevelAutoDesc' },
       { value: 'standard', labelKey: 'parseLevelStandard', descKey: 'parseLevelStandardDesc' },
       { value: 'dense', labelKey: 'parseLevelDense', descKey: 'parseLevelDenseDesc' },
+      { value: 'efficient', labelKey: 'parseLevelEfficient', descKey: 'parseLevelEfficientDesc' },
     ])
 
     function normalizeParseLevel(value) {
