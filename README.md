@@ -60,7 +60,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.16.0/dsh-video-mode-1.16.0.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.16.1/dsh-video-mode-1.16.1.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。

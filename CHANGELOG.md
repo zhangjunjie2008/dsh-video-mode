@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.16.1 — 2026-12-28
+
+- Fixed the agent-desktop **Version** row showing “—”. Status now runs `agent-desktop --version` and parses the reported version, falling back to the neighbouring `package.json` only when the command output has no version. This makes a binary installed in a normal user directory (for example `%USERPROFILE%\.dsh\agent-desktop`) report its version even though it has no npm package metadata beside it.
+- Added a parser test for the version output.
+
 ## 1.16.0 — 2026-12-28
 
 - Added built-in DeepSeek API pricing presets for the video probe. Model presets cover DeepSeek V4.1 Flash and V4 Pro, each with automatic or explicit peak/off-peak input rates (cache miss: Flash ¥2/¥1, Pro ¥9/¥4.5 per million tokens). Speech presets cover DeepSeek ASR's limited-time 50% off rate (¥0.0065/min), list price (¥0.013/min), local SenseVoice (free), and an automatic option that follows the selected speech service. Custom rates and "No estimate" remain available.

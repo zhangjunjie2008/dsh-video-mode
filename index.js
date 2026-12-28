@@ -15,7 +15,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.16.0'
+} from './watch-core.js?v=1.16.1'
 import { exportNotesFile } from './notes-export.js'
 import { resolvePricing } from './pricing.js'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-store.js'

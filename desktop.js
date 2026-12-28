@@ -89,6 +89,30 @@ function packageInfo(command) {
   }
 }
 
+export function parseAgentDesktopVersion(text) {
+  const match = String(text ?? '').match(/\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/u)
+  return match === null ? '' : match[1]
+}
+
+function commandVersion(command) {
+  return new Promise((resolve) => {
+    try {
+      execFile(command, ['--version'], { windowsHide: true, timeout: 5000 }, (error, stdout, stderr) => {
+        const version = parseAgentDesktopVersion(`${stdout ?? ''}\n${stderr ?? ''}`)
+        resolve(version)
+      })
+    } catch {
+      resolve('')
+    }
+  })
+}
+
+async function detectedVersion(command) {
+  const version = await commandVersion(command)
+  if (version !== '') return version
+  return packageInfo(command).version
+}
+
 function isAdministrator() {
   if (process.platform !== 'win32') return Promise.resolve(undefined)
   return new Promise((resolve) => {
@@ -101,12 +125,12 @@ function isAdministrator() {
 
 export async function agentDesktopStatus() {
   const desktop = resolveAgentDesktopCommand()
-  const info = desktop.available ? packageInfo(desktop.command) : { version: '' }
+  const version = desktop.available ? await detectedVersion(desktop.command) : ''
   return {
     available: desktop.available,
     path: desktop.command,
     source: desktop.source,
-    version: info.version,
+    version,
     admin: await isAdministrator(),
     stateHome: resolveAgentDesktopHome(),
   }
@@ -262,7 +286,7 @@ export async function probeAgentDesktop() {
     const initialized = await session.send('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'dsh-video-mode-diagnostics', version: '1.16.0' },
+      clientInfo: { name: 'dsh-video-mode-diagnostics', version: '1.16.1' },
     })
     session.notify('notifications/initialized')
     version = initialized?.serverInfo?.version ?? ''

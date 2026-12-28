@@ -3,7 +3,12 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveAgentDesktopCommand, resolveAgentDesktopHome, selectProbeWindow } from '../desktop.js'
+import {
+  parseAgentDesktopVersion,
+  resolveAgentDesktopCommand,
+  resolveAgentDesktopHome,
+  selectProbeWindow,
+} from '../desktop.js'
 
 test('agent-desktop command is resolved from configuration instead of a machine path', async (t) => {
   const base = await mkdtemp(join(tmpdir(), 'dsh-vm-desktop-'))
@@ -53,4 +58,11 @@ test('snapshot probe skips a DSH host window even when its pid differs', () => {
   ]
   assert.equal(selectProbeWindow(windows, 99)?.id, 'editor')
   assert.equal(selectProbeWindow([windows[0]], 7)?.id, 'host')
+})
+
+test('agent-desktop version is parsed from the CLI output when package.json is absent', () => {
+  assert.equal(parseAgentDesktopVersion('agent-desktop 1.3.1\n'), '1.3.1')
+  assert.equal(parseAgentDesktopVersion('warning\nagent-desktop 1.4.1 (abc)\n'), '1.4.1')
+  assert.equal(parseAgentDesktopVersion(''), '')
+  assert.equal(parseAgentDesktopVersion('agent-desktop unknown'), '')
 })
