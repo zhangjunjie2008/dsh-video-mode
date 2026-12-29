@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.2 — 2026-12-29
+
+- Settings → Video mode → **Desktop actions and diagnostics** now explains a “Not found” agent-desktop status: agent-desktop is an optional external program and is **not bundled**; the “Allow desktop actions” switch only grants permission and never installs or downloads it. The new hint lists the install command (`npm install -g agent-desktop`), explains that DSH may not inherit the terminal PATH, recommends pointing `DSH_VIDEO_MODE_AGENT_DESKTOP` at the real executable (on Windows preferably `agent-desktop-*.exe`, not the `.cmd` shim), and asks for a full DSH restart. It also notes that copying the exe into `~/.dsh/agent-desktop` alone is not auto-discovered, and that DSH's built-in computer use is a separate feature.
+- READMEs gained step-by-step agent-desktop install, persistent environment-variable setup and troubleshooting; the low-integrity workspace note remains.
+- No behavior or API changes; 59 tests.
+
 ## 1.17.1 — 2026-12-29
 
 - Fixed metadata write-back after on-demand evidence extraction. For direct media links, `loadDirect()` carries no duration, so extracting a missing evidence frame could overwrite the previously recorded duration with 0. Evidence now keeps the existing duration (and falls back to the existing title/author) when the fresh metadata has none. This preserves video-list durations, evidence bounds checks and later reads after the first on-demand extraction.

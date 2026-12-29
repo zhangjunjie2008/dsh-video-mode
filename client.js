@@ -863,6 +863,7 @@ window.__ModuleLoader__.load({
       adminYes: '已以管理员身份运行',
       adminNo: '标准权限运行',
       adminHint: '普通权限即可操作普通程序，不需要管理员；只有目标程序以管理员运行时才需要 DSH 同样提权。若快照失败并提示 lease_directory_untrusted，请确认 agent-desktop 位于普通用户目录（例如 %USERPROFILE%\\.dsh\\agent-desktop），不要放在被沙箱标记为低完整性的工作区目录；然后完整重启 DSH。不要混用标准/管理员权限。',
+      desktopMissing: 'agent-desktop 是可选的外部程序，不随本插件安装；上面的开关只表示“允许使用”，不会自动安装或下载。请先在终端安装（例如 npm install -g agent-desktop），确认 agent-desktop --version 有输出；若仍显示未找到，请把用户环境变量 DSH_VIDEO_MODE_AGENT_DESKTOP 设为可执行文件的绝对路径（Windows 建议直接指向 agent-desktop-*.exe，而不是 .cmd 包装脚本），再完全退出并重新打开 DSH。只把文件放进 ~/.dsh/agent-desktop 不会自动生效；DSH 内置的“自动电脑操作”也是另一套功能，不等于安装了 agent-desktop。没有它时视频模式仍可看视频、转写、做计划和使用浏览器/文件工具。',
       programPath: '程序路径',
       available: '可用',
       unavailable: '未找到',
@@ -1083,6 +1084,7 @@ window.__ModuleLoader__.load({
       adminYes: 'Running as administrator',
       adminNo: 'Running with standard privileges',
       adminHint: 'Standard privileges can operate ordinary apps; administrator is only needed when the target app itself runs elevated. If a snapshot fails with lease_directory_untrusted, make sure agent-desktop lives in a normal user directory (for example %USERPROFILE%\\.dsh\\agent-desktop), not in a workspace folder that Windows starts at low integrity, then fully restart DSH. Do not mix standard and elevated runs.',
+      desktopMissing: 'agent-desktop is an optional external program and is not bundled with this plugin; the switch above only grants permission and never installs or downloads it. Install it in a terminal first (for example npm install -g agent-desktop) and confirm agent-desktop --version prints a version. If it is still not found, set the user environment variable DSH_VIDEO_MODE_AGENT_DESKTOP to the absolute executable path (on Windows point directly at agent-desktop-*.exe rather than the .cmd shim), then fully quit and reopen DSH. Copying the file into ~/.dsh/agent-desktop alone does not make it discoverable; DSH built-in computer use is a different feature and does not install agent-desktop. Video mode still watches videos, transcribes, plans and uses browser/file tools without it.',
       programPath: 'Program path',
       available: 'Available',
       unavailable: 'Not found',
@@ -2211,6 +2213,9 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-vm-row-main' },
               h('div', { className: 'dsh-vm-label' }, t('programPath')),
               h('code', { className: 'dsh-vm-code' }, desktop.path))),
+          desktop.available === false
+            ? h('div', { className: 'dsh-vm-block' }, h('p', { className: 'dsh-vm-hint' }, t('desktopMissing')))
+            : null,
           admin === false
             ? h('div', { className: 'dsh-vm-block' }, h('p', { className: 'dsh-vm-hint' }, t('adminHint')))
             : null,

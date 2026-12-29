@@ -87,7 +87,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.1/dsh-video-mode-1.17.1.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.2/dsh-video-mode-1.17.2.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
@@ -195,11 +195,25 @@ Agent 的内部流程是：
 
 ### 配置 agent-desktop（可选）
 
-默认命令是 `agent-desktop`。也可以把二进制路径写到环境变量 `DSH_VIDEO_MODE_AGENT_DESKTOP`（或 `AGENT_DESKTOP_BIN`）：
+视频模式**不捆绑** `agent-desktop`；它只是原生桌面操作的可选后端。没有它仍可看视频、转写、保存计划和用浏览器/文件工具执行，只是不能操作原生桌面窗口。
+
+1. 先确认 Node.js ≥ 18，然后安装：`npm install -g agent-desktop`（macOS/Linux 也可 `brew install agent-desktop`）。
+2. 在终端确认 `agent-desktop --version` 有版本输出。
+3. 如果 DSH 设置页仍显示“未找到”，通常是 DSH 进程的 PATH 与终端不同。找到实际可执行文件（Windows 可运行 `where.exe agent-desktop`，或 `npm prefix -g` 查看全局 bin；建议直接指向 `agent-desktop-*.exe`，而不是 npm 生成的 `.cmd` 包装脚本），并把用户环境变量 `DSH_VIDEO_MODE_AGENT_DESKTOP` 设为该绝对路径：
 
 ```powershell
 $env:DSH_VIDEO_MODE_AGENT_DESKTOP = "$env:USERPROFILE\.dsh\agent-desktop\agent-desktop-win32-x64.exe"
 ```
+
+   永久设置（PowerShell，设置后需重开 DSH）：
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable('DSH_VIDEO_MODE_AGENT_DESKTOP', "$env:USERPROFILE\.dsh\agent-desktop\agent-desktop-win32-x64.exe", 'User')
+   ```
+
+4. 完全退出并重新打开 DSH（刷新页面不算），再到「设置 → 视频模式 → 电脑操作与诊断」确认显示版本并能测试快照。
+
+注意：设置页的“允许视频模式操作电脑”开关只是允许/禁止使用，**不会安装或下载** agent-desktop；只把 exe 放进 `~/.dsh/agent-desktop` 也不会被自动发现，仍需用上面的环境变量指向它（或加入 PATH）。DSH 内置的“自动电脑操作”是另一套功能，启用它不等于这里的 agent-desktop 可用。
 
 Windows 上建议把可执行文件放在普通用户目录，例如 `%USERPROFILE%\.dsh\agent-desktop\`。如果它位于被沙箱标记为低完整性的工作区目录（某些 E: 工作区会这样），Windows 会以低完整性运行它：列窗口可能正常，但创建交互锁时会报 `lease_directory_untrusted` / `拒绝访问`，看起来像“需要管理员”。这只是程序运行位置的问题，不需要管理员权限；把可执行文件放到普通用户目录并完整重启 DSH 即可。
 

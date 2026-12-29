@@ -80,7 +80,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.1/dsh-video-mode-1.17.1.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.2/dsh-video-mode-1.17.2.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -186,11 +186,25 @@ Which operation tools are used depends on what is installed in the current DSH p
 | `dsh-ego-browser` | Browser automation tools | No — separate DSH plugin |
 | `agent-desktop` | Native desktop MCP | No — install separately |
 
-To configure Agent Desktop, put its binary on `PATH` or set `DSH_VIDEO_MODE_AGENT_DESKTOP` (or `AGENT_DESKTOP_BIN`):
+Video mode **does not bundle** `agent-desktop`; it is only the optional backend for native desktop actions. Without it, video watching, transcription, plans and browser/file tools still work — only native window control is unavailable.
+
+1. With Node.js ≥ 18 installed, run `npm install -g agent-desktop` (or `brew install agent-desktop` on macOS/Linux).
+2. Confirm `agent-desktop --version` prints a version in a terminal.
+3. If DSH still says “Not found”, the DSH process usually does not see the same PATH as your terminal. Locate the real executable (on Windows: `where.exe agent-desktop`, or check `npm prefix -g`; prefer pointing directly at `agent-desktop-*.exe` instead of the npm `.cmd` shim) and set the user environment variable `DSH_VIDEO_MODE_AGENT_DESKTOP` to that absolute path:
 
 ```powershell
 $env:DSH_VIDEO_MODE_AGENT_DESKTOP = "$env:USERPROFILE\.dsh\agent-desktop\agent-desktop-win32-x64.exe"
 ```
+
+   To persist it (PowerShell; reopen DSH afterwards):
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable('DSH_VIDEO_MODE_AGENT_DESKTOP', "$env:USERPROFILE\.dsh\agent-desktop\agent-desktop-win32-x64.exe", 'User')
+   ```
+
+4. Fully quit and reopen DSH (refreshing the page is not enough), then check **Settings → Video mode → Desktop actions and diagnostics** shows a version and the snapshot test works.
+
+Note: the **Allow desktop actions** switch only grants/denies permission; it **never installs or downloads** agent-desktop. Just copying the exe into `~/.dsh/agent-desktop` does not make it discoverable — point the environment variable at it (or add it to PATH). DSH's built-in “computer use” is a different feature and does not make this agent-desktop check pass.
 
 On Windows, keep the executable in a normal user directory, such as `%USERPROFILE%\.dsh\agent-desktop\`. If it lives in a workspace folder that is marked low integrity by a sandbox (some E: workspaces are), Windows starts it at low integrity: listing windows may work, but creating its interaction lock fails with `lease_directory_untrusted` / access denied, which looks like “needs administrator”. It is about where the executable lives, not elevation; move it to a normal user directory and fully restart DSH.
 
