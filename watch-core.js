@@ -12,6 +12,8 @@ import { extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { DEFAULT_LIBRARY_ROOT } from './library-dir.js'
 import { estimateProbeCost, formatYuan } from './cost-estimate.js'
+import { buildContactSheets } from './contact-sheet.js'
+import { transcriptAround, videoJumpUrl } from './video-knowledge.js'
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -737,6 +739,207 @@ export async function updateVideoStepProgress({ url, step, status, result }, sig
   await writeFile(join(dir, 'notes.json'), JSON.stringify(notes, null, 2), 'utf8')
   await writeFile(join(dir, 'notes.md'), renderNotesMarkdown(meta, notes), 'utf8')
   return { dir, meta, notes, planProgress: planProgressFor(notes.executionSteps) }
+}
+
+/**
+ * Read high-resolution evidence frames (and nearby narration / related plan
+ * steps) at exact timestamps. Cached frames are reused; missing timestamps are
+ * extracted from the source video and added to the cache. This is the cheap
+ * "look closer" path that replaces keeping every frame in the conversation.
+ */
+export async function readVideoEvidence(
+  { url, times, step, radius = 30 },
+  { signal, saveImage, ffmpegPath = DEFAULT_FFMPEG, cookies } = {},
+) {
+  const target = await resolveTarget(url, signal)
+  const dir = libraryDir(target)
+  const meta = await readJsonFile(join(dir, 'meta.json'))
+  if (meta === undefined) throw new Error('本地没有这个视频的记录：先用 watch_video 看一遍，再按时间点取画面证据')
+  const saved = await readJsonFile(join(dir, 'notes.json'))
+  const notes = saved === undefined ? null : normalizeNotes(saved)
+  const steps = notes?.executionSteps ?? []
+  const duration = Number(meta.duration ?? 0)
+  const radiusSeconds = clamp(Number(radius) || 0, 0, 120)
+
+  let requestedStep
+  if (step !== undefined) {
+    if (!Number.isInteger(step) || step < 1 || step > steps.length) {
+      throw new Error(
+        steps.length === 0
+          ? '还没有保存结构化执行计划：先用 video_notes(action=save, executionSteps=[...])'
+          : `step 必须是 1 到 ${steps.length} 之间的整数`,
+      )
+    }
+    requestedStep = step - 1
+  }
+
+  let requestedTimes
+  if (Array.isArray(times) && times.length > 0) {
+    if (times.length > 8) throw new Error('一次最多取 8 个时间点的画面证据')
+    requestedTimes = times.map((value) => {
+      const number = Number(value)
+      if (!Number.isFinite(number) || number < 0) throw new Error('times 里必须是 >= 0 的秒数')
+      if (duration > 0 && number > duration + 0.5) {
+        throw new Error(`时间点 ${number} 超出视频时长 ${fmtTime(duration)}`)
+      }
+      return number
+    })
+  } else if (requestedStep !== undefined) {
+    const time = Number(steps[requestedStep].time)
+    if (!Number.isFinite(time)) throw new Error(`第 ${step} 步没有记录视频时间点；请改传 times=[秒数...]`)
+    requestedTimes = [time]
+  } else {
+    throw new Error('action=evidence 需要提供 times=[秒数...] 或 step=步骤号')
+  }
+  requestedTimes = [...new Set(requestedTimes.map((value) => Number(value.toFixed(1))))].sort((a, b) => a - b)
+
+  const framesByTime = new Map()
+  for (const frame of Array.isArray(meta.frames) ? meta.frames : []) {
+    if (typeof frame?.file === 'string' && frame.file !== '' && Number.isFinite(Number(frame.time))) {
+      framesByTime.set(Number(frame.time), frame)
+    }
+  }
+  const frameAt = (time) => {
+    let best
+    for (const [frameTime, frame] of framesByTime) {
+      const distance = Math.abs(frameTime - time)
+      if (distance <= 0.75 && (best === undefined || distance < best.distance)) best = { distance, frame }
+    }
+    return best?.frame
+  }
+
+  const result = new Map()
+  for (const time of requestedTimes) {
+    const cached = frameAt(time)
+    if (cached === undefined) continue
+    try {
+      if ((await stat(cached.file)).size >= 64) {
+        result.set(time, {
+          time: Number(cached.time),
+          label: cached.label ?? fmtTime(Number(cached.time)),
+          path: cached.file,
+        })
+      }
+    } catch {
+      /* a missing cache file is re-extracted below */
+    }
+  }
+
+  const missing = requestedTimes.filter((time) => !result.has(time))
+  const extraNotes = []
+  if (missing.length > 0) {
+    try {
+      const info = await loadTargetInfo(
+        target,
+        { comments: false, danmaku: false, subtitles: false, cookies },
+        signal,
+        [],
+      )
+      const type = info.type ?? meta.type ?? 'video'
+      if (type === 'video') {
+        let videoUrl = info.videoUrl
+        if ((videoUrl === undefined || videoUrl === '') && Array.isArray(info.videoUrls)) {
+          for (const candidate of info.videoUrls.slice(0, 4)) {
+            const measured = await ffprobeDuration(candidate, info.videoHeaders ?? {}, ffmpegPath, signal, 8000)
+            if (measured > 0) {
+              videoUrl = candidate
+              break
+            }
+          }
+        }
+        if (videoUrl !== undefined && videoUrl !== '') {
+          const extracted = await extractFrames(videoUrl, info.videoHeaders ?? {}, info, {
+            times: missing,
+            frameDir: join(dir, 'frames'),
+            saveImage: undefined,
+            signal,
+            ffmpegPath,
+            width: FRAME_WIDTH,
+            attach: false,
+            collectNotes: false,
+          })
+          const usable = extracted.filter((frame) => frame.path !== '')
+          for (const frame of usable) {
+            framesByTime.set(frame.time, { time: frame.time, label: frame.label, file: frame.path })
+            result.set(frame.time, { time: frame.time, label: frame.label, path: frame.path })
+          }
+          if (usable.length > 0) {
+            await writeVideoMeta(target, {
+              ...info,
+              type,
+              frames: usable.map((frame) => ({ time: frame.time, label: frame.label, path: frame.path })),
+            })
+          }
+          for (const failed of extracted.filter((frame) => frame.path === '')) {
+            extraNotes.push(`${fmtTime(failed.time)} 抽帧失败：${failed.error ?? '未知原因'}`)
+          }
+        } else {
+          extraNotes.push('没有取到播放地址（可能需要重新登录或视频受限），无法为未缓存的时刻抽帧。')
+        }
+      } else if (type === 'note' || type === 'image') {
+        extraNotes.push('这是图文笔记：只有已缓存的图片可作为证据，未找到对应时刻的缓存图片。')
+      } else {
+        extraNotes.push('这个内容没有可抽取的画面。')
+      }
+    } catch (error) {
+      extraNotes.push(`重新读取视频源失败：${truncate(error?.message ?? String(error), 160)}`)
+    }
+  }
+
+  const chunks = await readTranscriptChunks(target)
+  const evidence = []
+  for (const requested of requestedTimes) {
+    // A cached frame may sit up to 0.75s from the requested second: report the
+    // real frame time so timestamps, jump links and transcript windows agree.
+    const frame = result.get(requested)
+    const actual = frame?.time ?? requested
+    const frameOut =
+      frame === undefined
+        ? undefined
+        : { time: frame.time, label: frame.label, path: frame.path }
+    if (frameOut !== undefined && saveImage !== undefined) {
+      try {
+        const data = await readFile(frame.path)
+        const ref = await saveImage(
+          data,
+          `evidence-${target.platform}-${String(actual).replace('.', '_')}.jpg`,
+          'image/jpeg',
+        )
+        if (ref !== null && ref !== undefined) frameOut.image = ref
+      } catch {
+        /* leave the evidence text-only when the image cannot be attached */
+      }
+    }
+    const related = []
+    steps.forEach((item, index) => {
+      const stepTime = Number(item.time)
+      const near = Number.isFinite(stepTime) && Math.abs(stepTime - actual) <= 10
+      if (near || requestedStep === index) {
+        related.push({
+          step: index + 1,
+          id: item.id,
+          title: item.title || item.action,
+          ...(Number.isFinite(stepTime) ? { time: stepTime, timeLabel: fmtTime(stepTime) } : {}),
+          status: item.status,
+        })
+      }
+    })
+    const parts = transcriptAround(chunks, actual, radiusSeconds)
+    const entry = {
+      time: Number(actual.toFixed(1)),
+      timeLabel: fmtTime(actual),
+      jumpUrl: videoJumpUrl(meta.url, actual),
+      transcript: parts.map((part) => `[${part.label}] ${part.text}`).join('\n'),
+      steps: related,
+    }
+    if (frameOut !== undefined) {
+      entry.frame = frameOut
+    } else {
+      entry.error = extraNotes.join(' ') || '没有可用的画面（可能尚未缓存且源视频暂时无法读取）。'
+    }
+    evidence.push(entry)
+  }
+  return { dir, meta, radius: radiusSeconds, evidence, notes: extraNotes }
 }
 
 /** List watched videos, newest first. */
@@ -2306,8 +2509,17 @@ export function renderValue(info) {
           let line =
             `- ${label}：约 ${tokenText(plan.totalTokens)} token` +
             `（画面约 ${tokenText(plan.imageTokens)} + 文字约 ${tokenText(plan.textTokens)}）`
-          if (plan.modelCost !== null) line += ` ≈ ${formatYuan(plan.modelCost)}`
-          if (plan.calls > 1) line += `；${plan.calls} 次调用，按每次只携带本批画面估算`
+          if (Number(plan.sheets) > 0) {
+            line += `，按 ${tokenText(cost.assumptions?.framesPerSheet ?? 6)} 帧/张拼成 ${plan.sheets} 张总览拼图估算`
+          }
+          if (plan.modelCost !== null) {
+            const wholeLow = Math.max(Number(plan.modelCost) * 2.5, 0.08)
+            const wholeHigh = Math.max(Number(plan.modelCost) * 6, 0.3)
+            line +=
+              `；画面输入参考 ≈ ${formatYuan(plan.modelCost)}` +
+              `；整轮粗估约 ${formatYuan(wholeLow)}–${formatYuan(wholeHigh).replace(/^¥/u, '')}`
+          }
+          if (plan.calls > 1) line += `；约 ${plan.calls} 次解析调用`
           lines.push(line)
         }
       }
@@ -2318,11 +2530,22 @@ export function renderValue(info) {
             '（仅在开启转写时收取）',
         )
       }
+      if (cost.plans !== undefined) {
+        const sheetTokens = cost.assumptions?.sheetFrameTokens
+        const frameTokens = cost.assumptions?.fullFrameTokens
+        lines.push(
+          '',
+          '口径说明：',
+          `- 「画面输入参考」只估算解析调用发送的画面与文字输入 token；标准/精细方案默认按 ${cost.assumptions?.framesPerSheet ?? 6} 帧拼成一张总览图（每张约 ${tokenText(sheetTokens)} token）计算，传 contactSheet:false 逐张高清时按单帧约 ${tokenText(frameTokens)} token 计费。`,
+          '- 「整轮粗估」约为画面输入参考的 2.5–6 倍，并设置了最低区间；它尝试把系统提示、模型思考与回复、工具调用、笔记生成和多轮缓存输入算进去，但受模型单价、推理等级、缓存命中、输出长度与 Agent 步骤数影响，误差可能很大，不是账单。',
+          '- 语音转写按音频分钟另计，不包含在上述整轮粗估里。',
+        )
+      }
       lines.push(
         `说明：按 ${cost.assumptions.aspect} 画面估算（1600px 约 ${cost.assumptions.fullFrameTokens} token/张，` +
           `640px 约 ${cost.assumptions.overviewFrameTokens} token/张；旁白文字约 ` +
           `${cost.assumptions.textTokensPerAudioMinute} token/分钟、每次调用另有少量文本开销）。` +
-          '金额仅含解析调用的输入 token，不含模型后续回复、笔记生成，也不含多轮上下文中重复携带画面的费用；实际以所用模型和平台账单为准。',
+          '不要把「画面输入参考」当成整轮预估；实际以所用模型和平台账单为准。',
       )
     }
     if (probe.requiresConfirmation) {
@@ -2369,7 +2592,22 @@ export function renderValue(info) {
     }
   }
   if (info.library !== undefined) lines.push(`缓存目录：${info.library.dir}`)
-  if (frames.length > 0) {
+  if (info.textOnly === true) {
+    const hasText =
+      (typeof info.subtitle === 'string' && info.subtitle !== '') ||
+      (typeof info.transcript === 'string' && info.transcript !== '')
+    lines.push(
+      '',
+      `【文本通读】本次 textOnly：没有抽帧、没有观看画面，只读取了字幕与旁白转写${hasText ? '' : '；但文本通道为空，没有拿到可读内容'}。` +
+        '要核对画面细节，请用 video_notes(action=evidence, times=[...]) 取高清证据帧。',
+    )
+  }
+  if (Array.isArray(info.sheets) && info.sheets.length > 0) {
+    lines.push(
+      `关键画面 ${frames.length} 张，已拼成 ${info.sheets.length} 张总览图（每张最多 ${info.sheets[0].cells} 帧，${info.sheets[0].columns} 列×${info.sheets[0].rows} 行，按行从左到右）。` +
+        '单帧细节用 video_notes(action=evidence, times=[...]) 按需取高清原帧。',
+    )
+  } else if (frames.length > 0) {
     const noun = type === 'note' ? '图片' : '关键画面'
     lines.push(`${noun} ${frames.length} 张：${frames.map((frame) => frame.label).join(' / ')}`)
   }
@@ -2414,6 +2652,13 @@ export function renderValue(info) {
     )
   } else if (type === 'page') {
     lines.push('', '这个链接不是可直接播放的视频，只拿到了网页标题与简介；不要假装看过视频。')
+  } else if (info.textOnly === true) {
+    lines.push(
+      '',
+      '以上是文本通读（textOnly）结果：你只读到了字幕/旁白转写与元数据，没有观看任何画面。可以据此做摘要、建立时间轴和检索定位，' +
+        '但不能声称看过画面细节。需要核实操作界面、画面文字或无声演示时，先用 video_notes(action=evidence, url=..., times=[...]) 取该时刻的高清原帧；' +
+        '需要系统看画面时再用 watch_video 正式解析。看完后同样用 video_notes(action=save) 保存计划。',
+    )
   } else if (info.progress?.mode === 'study' && info.progress.complete) {
     lines.push(
       '',
@@ -2434,18 +2679,35 @@ export function renderValue(info) {
 
   blocks.push({ type: 'text', text: lines.join('\n') })
   const visualNoun = type === 'note' ? '图片' : '画面'
-  for (const [index, frame] of frames.entries()) {
-    if (frame.image !== undefined) {
-      blocks.push({ type: 'text', text: `—— ${visualNoun} ${index + 1}/${frames.length} · ${frame.label} ——` })
-      blocks.push({ type: 'image', attachment: frame.image })
-    } else {
+  if (Array.isArray(info.sheets) && info.sheets.length > 0) {
+    for (const sheet of info.sheets) {
+      const labels = Array.isArray(sheet.labels) ? sheet.labels : []
       blocks.push({
         type: 'text',
-        text: `—— ${visualNoun} ${index + 1}/${frames.length} · ${frame.label} · 已保存：${frame.path} ——`,
+        text:
+          `—— 总览拼图 ${sheet.index + 1}/${info.sheets.length} · ${sheet.columns} 列×${sheet.rows} 行，` +
+          `按行从左到右：${labels.join(' / ')} ——`,
       })
+      if (sheet.image !== undefined) {
+        blocks.push({ type: 'image', attachment: sheet.image })
+      } else {
+        blocks.push({ type: 'text', text: `总览拼图已保存：${sheet.path}` })
+      }
     }
-    if (typeof frame.ocrText === 'string' && frame.ocrText !== '') {
-      blocks.push({ type: 'text', text: `画面文字（OCR，${frame.label}）：${frame.ocrText}` })
+  } else {
+    for (const [index, frame] of frames.entries()) {
+      if (frame.image !== undefined) {
+        blocks.push({ type: 'text', text: `—— ${visualNoun} ${index + 1}/${frames.length} · ${frame.label} ——` })
+        blocks.push({ type: 'image', attachment: frame.image })
+      } else {
+        blocks.push({
+          type: 'text',
+          text: `—— ${visualNoun} ${index + 1}/${frames.length} · ${frame.label} · 已保存：${frame.path} ——`,
+        })
+      }
+      if (typeof frame.ocrText === 'string' && frame.ocrText !== '') {
+        blocks.push({ type: 'text', text: `画面文字（OCR，${frame.label}）：${frame.ocrText}` })
+      }
     }
   }
   return blocks
@@ -2531,16 +2793,22 @@ export async function watchVideo(
       return info
     }
 
+    const textOnly = input.textOnly === true
     const efficient = input.efficientStudy === true && info.type === 'video'
     const dense = input.denseStudy === true && info.type === 'video'
     const study = input.fullStudy === true && (info.type === 'video' || info.type === 'audio')
-    const plan = efficient
+    let plan = efficient
       ? planEfficientCoverage(input, info.duration)
       : dense
         ? planDenseCoverage(input, info.duration)
         : study
           ? planStudyCoverage(input, info.duration, input.targetFrames)
           : planCoverage(input, info.duration)
+    if (textOnly) {
+      const textPlan = planCoverage({ ...input, frames: 0, interval: undefined }, info.duration)
+      plan = { ...textPlan, mode: 'text' }
+      info.textOnly = true
+    }
     if (efficient) info.parseLevel = 'efficient'
     else if (dense) info.parseLevel = 'dense'
     else if (study) info.parseLevel = 'standard'
@@ -2556,7 +2824,7 @@ export async function watchVideo(
     if (study && !(Number(info.duration) > 0)) {
       info.notes.push('未能探测到视频时长，无法确认已经覆盖全片；请继续检查或改用可获取时长的来源。')
     }
-    if (info.type === 'video' || info.type === 'audio') {
+    if (!textOnly && (info.type === 'video' || info.type === 'audio')) {
       info.progress = {
         mode: plan.mode,
         interval: Number(plan.interval.toFixed(2)),
@@ -2635,6 +2903,39 @@ export async function watchVideo(
         info.notes.push(`抽帧失败：${truncate(error?.message ?? String(error), 200)}`)
       }
     }
+    if (input.contactSheet !== false && (study || dense) && info.type === 'video' && info.frames.length > 1) {
+      stage = '生成画面总览'
+      try {
+        const built = await buildContactSheets(info.frames, {
+          dir: join(libraryDir(target), 'sheets'),
+          framesPerSheet: 6,
+          columns: 2,
+          cellWidth: 800,
+          saveImage,
+          ffmpegPath,
+          signal,
+        })
+        const usable = built.filter(
+          (sheet) => typeof sheet.path === 'string' && sheet.path !== '' && sheet.error === undefined,
+        )
+        if (usable.length > 0) {
+          info.sheets = usable.map((sheet, index) => ({ ...sheet, index }))
+          info.sheetFailures = built.length - usable.length
+          // Individual frame images stay in the library cache. The model only
+          // receives the compact overview sheets; evidence frames are fetched
+          // later on demand instead of keeping every frame in context.
+          info.frames = info.frames.map(({ image, ...rest }) => rest)
+          info.notes.push(
+            `本次画面按 ${usable.length} 张总览拼图返回（每张最多 6 帧，2 列×3 行，按行从左到右排列）。` +
+              '拼图用于建立整体印象；要看某个时刻的高清单帧，用 video_notes(action=evidence, url=..., times=[该时刻秒数]) 取证据。',
+          )
+        } else if (built.some((sheet) => sheet.error !== undefined)) {
+          info.notes.push('总览拼图生成失败，以下改为逐张返回画面。')
+        }
+      } catch (error) {
+        info.notes.push(`总览拼图生成失败，以下改为逐张返回画面：${truncate(error?.message ?? String(error), 160)}`)
+      }
+    }
     if (info.type === 'video' && plan.times.length > 0 && info.videoUrl !== '' && info.frames.length === 0) {
       const hint =
         target.platform === 'douyin'
@@ -2690,6 +2991,16 @@ export async function watchVideo(
           : fallback === 'no-frames'
             ? '这一批没有抽到可用画面，已自动转写旁白兜底。'
             : '这是纯音频内容，已转写旁白。',
+      )
+    }
+    if (textOnly) {
+      const hasText =
+        (typeof info.subtitle === 'string' && info.subtitle !== '') ||
+        (typeof info.transcript === 'string' && info.transcript !== '')
+      info.notes.push(
+        hasText
+          ? '本次是文本通读（textOnly）：只读取了字幕/旁白转写，没有抽帧、也没有观看画面。文本覆盖可用于检索和定位时间点；核对画面请用 video_notes(action=evidence, url=..., times=[...])，不要据此声称看过画面细节。'
+          : '本次是文本通读（textOnly），但视频没有可读字幕，旁白转写也为空：没有拿到任何文本内容。不要据此总结视频；需要看画面请改用 watch_video 正式解析（例如高效/标准等级），或在语音服务可用时传 transcribe=true 再做文本通读。',
       )
     }
 

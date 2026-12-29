@@ -22,7 +22,7 @@ import { DouyinBrowserLogin } from './douyin-login.js'
 import { migrateLibraryData, normalizeLibraryDir, prepareLibraryDirectory } from './library-dir.js'
 import { exportNotesFile } from './notes-export.js'
 import { SETTINGS_FILE, VideoSettingsStore, validateSettingsPatch } from './settings-store.js'
-import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.16.1'
+import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.17.0'
 
 export const inject = ['credentials']
 

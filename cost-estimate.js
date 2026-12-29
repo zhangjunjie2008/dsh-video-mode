@@ -10,6 +10,10 @@
 export const COST_CURRENCY = 'CNY'
 export const COST_TEXT_TOKENS_PER_AUDIO_MINUTE = 200
 export const COST_OVERHEAD_TOKENS_PER_CALL = 400
+/** Visual study passes return overview contact sheets instead of every frame. */
+export const COST_SHEET_FRAMES = 6
+export const COST_SHEET_COLUMNS = 2
+export const COST_SHEET_CELL_WIDTH = 800
 const DEFAULT_ASPECT_WIDTH = 16
 const DEFAULT_ASPECT_HEIGHT = 9
 const PATCH_SIZE = 14
@@ -141,8 +145,12 @@ export function estimateProbeCost(probe, options = {}) {
   const speechPricePerMinute = normalizePrice(options.speechPricePerMinute)
   const full = scaledFrameDimensions(frameWidth, frameHeight, 1600)
   const overview = scaledFrameDimensions(frameWidth, frameHeight, 640)
+  const sheetCell = scaledFrameDimensions(frameWidth, frameHeight, COST_SHEET_CELL_WIDTH)
+  const sheetWidth = sheetCell.width * COST_SHEET_COLUMNS + 4 * (COST_SHEET_COLUMNS + 1)
+  const sheetHeight = sheetCell.height * 3 + 4 * 4
   const fullFrameTokens = deepSeekImageTokens(full.width, full.height)
   const overviewFrameTokens = deepSeekImageTokens(overview.width, overview.height)
+  const sheetFrameTokens = deepSeekImageTokens(sheetWidth, sheetHeight)
   const audioMinutes = Number(probe.audioMinutes) > 0 ? Number(probe.audioMinutes) : 0
   const audioTextTokens = Math.round(audioMinutes * COST_TEXT_TOKENS_PER_AUDIO_MINUTE)
   const hasTextChannel = probe.channel === 'subtitle' || probe.channel === 'transcript'
@@ -156,19 +164,25 @@ export function estimateProbeCost(probe, options = {}) {
       aspect: full.assumed ? '16:9' : `${frameWidth}×${frameHeight}`,
       fullFrameTokens,
       overviewFrameTokens,
+      sheetFrameTokens,
+      framesPerSheet: COST_SHEET_FRAMES,
+      sheetColumns: COST_SHEET_COLUMNS,
+      sheetCellWidth: COST_SHEET_CELL_WIDTH,
       textTokensPerAudioMinute: COST_TEXT_TOKENS_PER_AUDIO_MINUTE,
       overheadTokensPerCall: COST_OVERHEAD_TOKENS_PER_CALL,
     },
   }
   if (kind === 'video') {
-    const plan = (frames, calls, frameTokens) => {
+    const plan = (frames, calls, frameTokens, sheets = 0) => {
       const safeFrames = Math.max(0, Math.round(Number(frames) || 0))
       const safeCalls = Math.max(1, Math.round(Number(calls) || 1))
-      const imageTokens = safeFrames * frameTokens
+      const safeSheets = Math.max(0, Math.round(Number(sheets) || 0))
+      const imageTokens = safeSheets > 0 ? safeSheets * sheetFrameTokens : safeFrames * frameTokens
       const textTokens = Math.round((hasTextChannel ? audioTextTokens : 0) + safeCalls * COST_OVERHEAD_TOKENS_PER_CALL)
       const totalTokens = imageTokens + textTokens
       return {
         frames: safeFrames,
+        sheets: safeSheets,
         calls: safeCalls,
         imageTokens,
         textTokens,
@@ -176,9 +190,21 @@ export function estimateProbeCost(probe, options = {}) {
         modelCost: inputPricePerMillion === null ? null : roundMoney((totalTokens * inputPricePerMillion) / 1_000_000),
       }
     }
+    const standardFrames = Math.max(0, Math.round(Number(probe.fullStudyFrames) || 0))
+    const denseFrames = Math.max(0, Math.round(Number(probe.denseFramesTotal) || 0))
+    const denseCalls = Math.max(1, Math.round(Number(probe.denseCalls) || 1))
+    const densePerCall = Math.min(
+      denseFrames,
+      Math.max(1, Math.round(Number(probe.denseFramesPerCall) || COST_SHEET_FRAMES)),
+    )
     cost.plans = {
-      standard: plan(probe.fullStudyFrames, 1, fullFrameTokens),
-      dense: plan(probe.denseFramesTotal, probe.denseCalls, fullFrameTokens),
+      standard: plan(probe.fullStudyFrames, 1, fullFrameTokens, Math.ceil(standardFrames / COST_SHEET_FRAMES)),
+      dense: plan(
+        probe.denseFramesTotal,
+        probe.denseCalls,
+        fullFrameTokens,
+        denseCalls * Math.ceil(densePerCall / COST_SHEET_FRAMES),
+      ),
       efficient: plan(probe.efficientMaxFrames, 1, overviewFrameTokens),
       paged: plan(probe.pagedFramesTotal, probe.pagedCalls, fullFrameTokens),
     }

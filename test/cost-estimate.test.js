@@ -60,6 +60,10 @@ test('probe cost estimates tokens and money for every parse plan', () => {
   assert.equal(cost.assumptions.aspect, '1920×1080')
   assert.equal(cost.assumptions.fullFrameTokens, 882)
   assert.equal(cost.assumptions.overviewFrameTokens, 192)
+  assert.equal(cost.assumptions.sheetFrameTokens, 1017)
+  assert.equal(cost.assumptions.framesPerSheet, 6)
+  assert.equal(cost.assumptions.sheetColumns, 2)
+  assert.equal(cost.assumptions.sheetCellWidth, 800)
   assert.equal(cost.assumptions.textTokensPerAudioMinute, COST_TEXT_TOKENS_PER_AUDIO_MINUTE)
   assert.equal(cost.assumptions.overheadTokensPerCall, COST_OVERHEAD_TOKENS_PER_CALL)
   assert.equal(probe.audioMinutes, 60)
@@ -67,23 +71,27 @@ test('probe cost estimates tokens and money for every parse plan', () => {
   // 3600s, 16:9, transcribe=always, speech price set.
   assert.deepEqual(cost.plans.standard, {
     frames: 90,
+    sheets: 15,
     calls: 1,
-    imageTokens: 79380,
+    imageTokens: 15255,
     textTokens: 12400,
-    totalTokens: 91780,
-    modelCost: 0.1836,
+    totalTokens: 27655,
+    modelCost: 0.0553,
   })
   assert.deepEqual(cost.plans.dense, {
     frames: 300,
+    sheets: 60,
     calls: 15,
-    imageTokens: 264600,
+    imageTokens: 61020,
     textTokens: 18000,
-    totalTokens: 282600,
-    modelCost: 0.5652,
+    totalTokens: 79020,
+    modelCost: 0.158,
   })
   assert.equal(cost.plans.efficient.frames, 16)
+  assert.equal(cost.plans.efficient.sheets, 0)
   assert.equal(cost.plans.efficient.imageTokens, 16 * 192)
   assert.equal(cost.plans.paged.frames, 60)
+  assert.equal(cost.plans.paged.sheets, 0)
   assert.equal(cost.plans.paged.calls, 5)
   assert.deepEqual(cost.speech, { minutes: 60, pricePerMinute: 0.1, cost: 6 })
 })
@@ -93,7 +101,7 @@ test('missing prices keep token estimates and leave money fields null', () => {
   assert.equal(probe.cost.configured, false)
   assert.equal(probe.cost.inputPricePerMillion, null)
   assert.equal(probe.cost.speechPricePerMinute, null)
-  assert.equal(probe.cost.plans.standard.totalTokens, 91780)
+  assert.equal(probe.cost.plans.standard.totalTokens, 27655)
   assert.equal(probe.cost.plans.standard.modelCost, null)
   assert.equal(probe.cost.speech.cost, null)
   assert.equal(formatYuan(null), '未设置单价')
@@ -155,12 +163,15 @@ test('probe rendering includes plan costs, transcription cost and scope notes', 
   assert.match(text, /费用估算/u)
   assert.match(text, /模型输入单价 ¥2\/百万 token/u)
   assert.match(text, /标准方案/u)
-  assert.match(text, /¥0\.18/u)
+  assert.match(text, /总览拼图/u)
+  assert.match(text, /画面输入参考/u)
+  assert.match(text, /整轮粗估/u)
+  assert.match(text, /¥0\.06/u)
   assert.match(text, /精细方案/u)
-  assert.match(text, /¥0\.57/u)
+  assert.match(text, /¥0\.16/u)
   assert.match(text, /语音转写另计：约 60 分钟 ≈ ¥6\.00/u)
-  assert.match(text, /不含模型后续回复/u)
-  assert.match(text, /以所用模型和平台账单为准/u)
+  assert.match(text, /不要把「画面输入参考」当成整轮预估/u)
+  assert.match(text, /实际以所用模型和平台账单为准/u)
 })
 
 test('cost estimates also work directly for audio probes', () => {

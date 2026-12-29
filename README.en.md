@@ -29,14 +29,25 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), and direct vide
 
 - Bilibili and Douyin videos, Douyin image posts, and direct video/audio URLs. YouTube and other sites currently have only the generic page-metadata fallback.
 - Reads titles, authors, durations, descriptions, stats, hot comments, subtitles, and danmaku when the platform makes them available.
-- Samples real frames in chronological order for vision-capable models, at up to 1600px wide.
-- Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips).
+- Samples real frames in chronological order for vision-capable models, at up to 1600px wide. Standard and Dense passes now return **overview contact sheets** by default: every 6 frames are tiled into one 2×3 sheet (about 800px cells, row-major, order in `sheets[].labels`). Covers the whole timeline at roughly 1/6 of the image tokens; pass `contactSheet:false` to return individual high-resolution frames.
+- Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips; about 15–20 overview sheets).
+- **Text first**: `watch_video({url, textOnly:true, transcribe:true})` reads subtitles and the narration transcript without extracting or viewing frames, for a cheap first pass that builds a timeline. The result carries `textOnly` and is never treated as having watched the video; use on-demand evidence for visuals.
 - Probe before spending: `watch_video({url, probeOnly: true})` reads only basic info, media type, duration, and a consumption estimate (full-study frames, pagination batches, and transcription audio minutes). It does not extract frames, download images, transcribe, return descriptions/comments/subtitles, or write to the video library. Parse only after the user confirms.
-- Cost estimate: built-in DeepSeek API price presets let you choose DeepSeek V4.1 Flash / V4 Pro input rates (peak, off-peak, or automatic), and DeepSeek ASR's limited-time 50% off rate, list price, or local SenseVoice free. Custom rates are still available. Probes include estimated tokens and amounts for the Standard, paginated, Dense, and Efficient plans plus the optional speech cost. Amounts are estimates only and exclude model replies and repeated context in later turns; prices and peak windows can change, and the provider's bill is authoritative. See “Cost estimate and built-in pricing” below.
-- Long videos are not rejected: videos over 60 minutes, or with an unknown duration, return only the probe estimate until the user explicitly agrees. After agreement, pass `acceptLongVideo: true` to parse. A single `fullStudy` call still covers the timeline with roughly 90–120 frames; use pagination or segments for finer coverage, which costs more calls.
-- The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames); **Dense** parses in high-density segments, about 300 frames at most 20 per call, continuing until the whole video is covered, at a noticeably higher cost; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles or explicitly enabled transcription carry the content), text-first when subtitles or enabled transcription exist, and OCR of on-screen text when an OCR engine is installed; re-view details in high resolution on demand. The choice is saved as the default for every `watch_video` call.
+- Cost estimate: built-in DeepSeek API price presets let you choose DeepSeek V4.1 Flash / V4 Pro input rates (peak, off-peak, or automatic), and DeepSeek ASR's limited-time 50% off rate, list price, or local SenseVoice free. Custom rates are still available. Probes include estimated tokens, a **visual input reference** (input tokens of parsing calls only — not a whole-round bill) and a **rough whole-round range** (about 2.5–6× the reference with a floor; it tries to cover the system prompt, model reasoning/replies, tool calls, note generation and repeated cached context) for the Standard, paginated, Dense, and Efficient plans, plus the optional speech cost. The whole-round range excludes speech transcription and can be far off depending on model, reasoning effort, cache hits and step count; prices and peak windows can change, and the provider's bill is authoritative. See “Cost estimate and built-in pricing” below.
+- Long videos are not rejected: videos over 60 minutes, or with an unknown duration, return only the probe estimate until the user explicitly agrees. After agreement, pass `acceptLongVideo: true` to parse. A single `fullStudy` call still covers the timeline with roughly 90–120 frames (as overview sheets by default); use pagination, segments or on-demand evidence for finer coverage, which costs more.
+- The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames, overview sheets by default); **Dense** parses in high-density segments, about 300 frames at most 20 per call, overview sheets by default, continuing until the whole video is covered; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles or explicitly enabled transcription carry the content), text-first when subtitles or enabled transcription exist, and OCR of on-screen text when an OCR engine is installed. Any level can fetch an individual frame at a timestamp as evidence or re-view a segment in high resolution via `start`/`end`. The choice is saved as the default for every `watch_video` call.
 - After speech recognition is enabled (see “Enable narration transcription” below), narration is transcribed with timestamps and cached in 60-second chunks.
 - Pasting a Douyin share message turns its link into a clickable video chip and folds the caption into DSH's native quote style.
+
+### Search, evidence, and cross-video comparison
+
+The video library automatically indexes each video's transcript chunks, summary, key points, steps, commands and execution plan:
+
+- `video_notes(action="search", query="how to create a character sheet")` searches transcripts, notes and execution steps across all videos. Chinese is indexed with character bigrams and English with words using BM25. Each hit carries the video title, timestamp, a clickable jump link (Bilibili keeps params such as `p` and adds `t=`; Douyin gets `t=`; other links use `#t=`), and for plan steps the step number and status. Pass `url` to scope to one video; `limit` defaults to 8 and caps at 20.
+- `video_notes(action="evidence", url, times=[12.5, 65], radius=30)` returns the **high-resolution original frame** at each requested second (up to 8 timestamps) plus the nearby narration transcript and related execution steps. Cached frames are reused; missing timestamps are extracted exactly from the source and added to the cache.
+- `video_notes(action="evidence", url, step=3)` takes evidence at the video timestamp of execution step 3 — linking plan step → original frame + narration + verification result.
+- Cross-video comparison no longer needs re-watching: use `search` to find the relevant passages, then `read` each plan to compare approaches and differences.
+- For details prefer `search` → `evidence` instead of re-parsing the whole video; cite the video title and timestamp.
 
 ### Turn tutorials into execution plans
 
@@ -45,9 +56,10 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), and direct vide
 - Summary, steps, key points, and commands for ordinary videos.
 - Structured tutorial plans: goal, prerequisites, and per-step time point, action, target, input, expected result, verification, fallback, and status.
 - Long plans can be saved incrementally: at most two steps per call, with later batches appended via `appendExecutionSteps`. Short fields avoid oversized tool arguments.
+- Save and progress receipts are compact (counts, progress, next step) and no longer reprint the whole plan; use `action="read"` when the full plan is needed.
 - Progress states: `pending`, `in_progress`, `done`, `blocked`, `skipped`.
 - Marking a step `done`, `blocked`, or `skipped` requires a non-empty `result` with actual verification evidence or a reason.
-- “Do what that video showed” starts by reading the saved plan, checking the environment, showing the plan to the user, and then executing and verifying step by step.
+- “Do what that video showed” starts by reading the saved plan, checking the environment, showing the plan to the user, and then executing and verifying step by step. Before a step, `evidence(..., step=N)` can re-check the original frame and narration so the agent does not act from memory.
 
 ### Deliverable file cards
 
@@ -68,7 +80,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.16.1/dsh-video-mode-1.16.1.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.0/dsh-video-mode-1.17.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -104,7 +116,10 @@ DeepSeek Harness itself is free; costs come from the model and speech APIs you c
 - **Chinese public holidays are not embedded**: choose the model's Off-peak preset on those days.
 - Video frames are newly sent input and are normally priced at cache miss; choose Custom if your requests hit cache or use another model.
 - DeepSeek V4 Pro does not support vision; use V4.1 Flash or another vision-capable model when Video mode needs to view frames.
-- The estimate covers model input tokens and speech transcription only, not model replies, note generation, or repeated context in later turns.
+- **Two different scopes — do not mix them up**:
+  - **Visual input reference**: estimates only the frames/text input tokens sent by parsing calls; it excludes model replies, note generation and repeated context in later turns. Standard/Dense assume 6-frame overview sheets by default (about 1017 tokens per sheet for 1920×1080); with `contactSheet:false`, individual high-resolution frames cost about 882 tokens each.
+  - **Rough whole-round range**: about 2.5–6× the visual input reference with a floor (for example ¥0.18 reference → about ¥0.45–1.08). It tries to include the initial system prompt and tool definitions, model reasoning/replies, tool calls, note generation and repeated cached input; it can be far off depending on model, reasoning effort, cache hits, output length and agent step count, and is not a bill prediction.
+  - Speech transcription is billed separately per audio minute and is not included in the whole-round range.
 
 **Speech transcription rate**:
 
@@ -117,7 +132,7 @@ DeepSeek Harness itself is free; costs come from the model and speech APIs you c
 - Automatic follows the current speech service: DeepSeek ASR uses the limited-time 50% off rate; local SenseVoice is free.
 - The promotion may end; switch to the list-price preset or Custom afterwards.
 
-Auto peak/off-peak windows and preset rates are resolved on each probe. The settings page shows the currently resolved rate. Amounts are always estimates; the provider's bill is authoritative.
+Auto peak/off-peak windows and preset rates are resolved on each probe. The settings page shows the currently resolved rate. **The “visual input reference” is not the whole-round bill**, and the rough whole-round range is only a budget reminder; the provider's bill is authoritative.
 
 ## Quick start
 
@@ -143,13 +158,15 @@ The intended flow inside the agent is:
 
 ```text
 Pasted link
-  → watch_video({url, probeOnly: true}): inspect type, duration, and the consumption estimate
+  → watch_video({url, probeOnly: true}): inspect type, duration, visual input reference and rough whole-round range
   → user decides whether to parse (videos over 60 minutes require explicit agreement)
-  → watch_video (tutorials: fullStudy: true, transcribe: true; over 60 minutes also acceptLongVideo: true)
+  → optional: watch_video({url, textOnly:true, transcribe:true}) for a cheap text-first pass that builds the timeline
+  → watch_video (tutorials: fullStudy: true, transcribe: true; Standard/Dense return overview sheets by default; over 60 minutes also acceptLongVideo: true)
+  → for details or follow-ups: video_notes(action="search") → action="evidence"(times or step) for the original frame and narration
   → save a structured plan in the video library
   → inspect the current environment and show an execution plan
   → user confirms
-  → act, verify, and update progress step by step
+  → act, verify, and update progress step by step (evidence(step=N) re-checks the video basis for a step)
   → deliver generated files with present (APK, archive, README, and so on)
 ```
 
@@ -208,7 +225,7 @@ There are no runtime JS dependencies to install. The test suite uses only Node b
 npm test
 ```
 
-Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates, duration probing and long-video confirmation, structured tutorial progress, local command discovery, and client-side paste conversion and the parse-level menu.
+Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates (including sheet accounting), duration probing and long-video confirmation, structured tutorial progress, local command discovery, client-side paste conversion and the parse-level menu, cross-video search and jump links, contact sheets (real FFmpeg tiling, reuse, and failure fallback), cached evidence, text-only rendering and overview-sheet rendering.
 
 ## License
 
