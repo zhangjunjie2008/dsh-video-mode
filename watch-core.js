@@ -867,6 +867,11 @@ export async function readVideoEvidence(
             await writeVideoMeta(target, {
               ...info,
               type,
+              title: info.title || meta.title || '',
+              author: info.author ?? meta.author ?? '',
+              // loadDirect() carries no duration; keep the duration already
+              // recorded by watch_video when the fresh metadata has none.
+              duration: Number(info.duration) > 0 ? Number(info.duration) : duration,
               frames: usable.map((frame) => ({ time: frame.time, label: frame.label, path: frame.path })),
             })
           }

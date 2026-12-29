@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.1 — 2026-12-29
+
+- Fixed metadata write-back after on-demand evidence extraction. For direct media links, `loadDirect()` carries no duration, so extracting a missing evidence frame could overwrite the previously recorded duration with 0. Evidence now keeps the existing duration (and falls back to the existing title/author) when the fresh metadata has none. This preserves video-list durations, evidence bounds checks and later reads after the first on-demand extraction.
+- No API or behavior changes otherwise (still 59 tests). The 1.17.0 release asset remains available; use 1.17.1 for the fix.
+
 ## 1.17.0 — 2026-12-29
 
 - **Integration release: borrow the best of the video plugins, keep the execution loop.** The core is now "text first, look closer on demand" instead of "send every frame and hope".
