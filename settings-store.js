@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_LIBRARY_ROOT, normalizeLibraryDir } from './library-dir.js'
+import { DEFAULT_DOWNLOAD_DIR, DEFAULT_LIBRARY_ROOT, normalizeDownloadDir, normalizeLibraryDir } from './library-dir.js'
 import {
   DEFAULT_MODEL_PRICING_PRESET,
   DEFAULT_SPEECH_PRICING_PRESET,
@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   subtitles: true,
   desktopEnabled: true,
   libraryDir: DEFAULT_LIBRARY_ROOT,
+  downloadDir: DEFAULT_DOWNLOAD_DIR,
 })
 
 const FRAME_CHOICES = new Set([8, 12, 16])
@@ -59,6 +60,13 @@ export function normalizeSettings(value) {
       settings.libraryDir = normalizeLibraryDir(source.libraryDir)
     } catch {
       /* an unavailable custom directory falls back to the default */
+    }
+  }
+  if (typeof source.downloadDir === 'string') {
+    try {
+      settings.downloadDir = normalizeDownloadDir(source.downloadDir)
+    } catch {
+      /* an unavailable custom download directory falls back to the default */
     }
   }
   for (const field of BOOLEAN_FIELDS) {
@@ -102,6 +110,8 @@ export function validateSettingsPatch(patch) {
       accepted[key] = value
     } else if (key === 'libraryDir') {
       accepted[key] = normalizeLibraryDir(value)
+    } else if (key === 'downloadDir') {
+      accepted[key] = normalizeDownloadDir(value)
     } else if (key === 'modelPricingPreset') {
       if (!Object.hasOwn(MODEL_PRICING, value)) throw new Error('模型价格预设无效')
       accepted[key] = value

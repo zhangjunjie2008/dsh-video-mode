@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, normalizeSettings, validateSettingsPatch } from '../settings-store.js'
 
@@ -33,6 +33,8 @@ test('settings normalization keeps only supported values', () => {
   assert.equal(normalized.subtitles, false)
   assert.equal(normalized.desktopEnabled, false)
   assert.equal(normalized.libraryDir, DEFAULT_SETTINGS.libraryDir)
+  assert.equal(normalizeSettings({ downloadDir: 'relative/path' }).downloadDir, DEFAULT_SETTINGS.downloadDir)
+  assert.equal(normalizeSettings({ downloadDir: join(homedir(), 'Downloads', 'custom-video-dir') }).downloadDir, join(homedir(), 'Downloads', 'custom-video-dir'))
   assert.equal(normalizeSettings({ framesPerBatch: 99 }).framesPerBatch, DEFAULT_SETTINGS.framesPerBatch)
   assert.equal(normalizeSettings({ parseLevel: 'ultra' }).parseLevel, 'auto')
   assert.equal(normalizeSettings({ inputPricePerMillion: -1 }).inputPricePerMillion, null)
@@ -66,9 +68,12 @@ test('settings patches validate known fields and the library path', async (t) =>
     subtitles: true,
     desktopEnabled: true,
     libraryDir: join(base, 'video-library'),
+    downloadDir: join(base, 'downloads'),
   })
   assert.equal(accepted.framesPerBatch, 8)
   assert.equal(accepted.libraryDir, join(base, 'video-library'))
+  assert.equal(accepted.downloadDir, join(base, 'downloads'))
+  assert.throws(() => validateSettingsPatch({ downloadDir: 'relative/download' }), /下载目录/u)
   assert.equal(accepted.parseLevel, 'standard')
   assert.equal(accepted.modelPricingPreset, 'deepseek-flash-peak')
   assert.equal(accepted.speechPricingPreset, 'deepseek-asr-list')

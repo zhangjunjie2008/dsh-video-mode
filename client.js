@@ -870,6 +870,15 @@ window.__ModuleLoader__.load({
       exportPath: '导出文件',
       exportNone: '还没有可导出的笔记',
       exportFailed: '导出失败',
+      downloadTitle: '下载设置',
+      downloadDesc: '「只下载」模式会把视频/音频保存到这里的下载目录；不读取内容、不抽帧、不转写，也不会写入视频库或知识库。只有你在对话里之后明确要求解析时，才会访问下载文件的内容。',
+      downloadPath: '下载保存目录',
+      downloadPathPlaceholder: '例如 D:\\Videos\\dsh-video-mode',
+      downloadPathHint: '填写绝对路径；目录不存在时会自动创建。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
+      downloadPathSave: '保存下载目录',
+      downloadPathSaved: '下载目录已更新',
+      downloadPathSame: '已经是当前的下载目录',
+      downloadCurrentDir: '当前下载目录',
       desktopTitle: '电脑操作与诊断',
       desktopDesc: '桌面工具按需加载，只把本次需要的工具加入上下文，不会把全部 schema 塞进每次请求。',
       desktopEnabled: '允许视频模式操作电脑',
@@ -1101,6 +1110,15 @@ window.__ModuleLoader__.load({
       exportPath: 'Export file',
       exportNone: 'There are no notes to export yet.',
       exportFailed: 'Export failed',
+      downloadTitle: 'Download settings',
+      downloadDesc: '“Download only” saves videos/audio to this download directory without reading content, extracting frames, transcribing, or writing to the video library / knowledge base. Downloaded files are accessed only after you explicitly ask in the conversation to parse them.',
+      downloadPath: 'Download directory',
+      downloadPathPlaceholder: 'For example D:\\Videos\\dsh-video-mode',
+      downloadPathHint: 'Absolute path; the folder is created automatically if missing. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg (for merging or MP3 extraction).',
+      downloadPathSave: 'Save download directory',
+      downloadPathSaved: 'Download directory updated',
+      downloadPathSame: 'That is already the current download directory',
+      downloadCurrentDir: 'Current download directory',
       desktopTitle: 'Desktop actions and diagnostics',
       desktopDesc: 'Desktop tools are loaded on demand, so only the tools needed for this task enter the context instead of all schemas on every request.',
       desktopEnabled: 'Allow desktop actions in video mode',
@@ -1226,6 +1244,7 @@ window.__ModuleLoader__.load({
       const [confirmClear, setConfirmClear] = useState(null)
       const [exportResult, setExportResult] = useState('')
       const [libraryDirDraft, setLibraryDirDraft] = useState('')
+      const [downloadDirDraft, setDownloadDirDraft] = useState('')
 
       const aliveRef = useRef(true)
       const noticeTimerRef = useRef(undefined)
@@ -1234,6 +1253,7 @@ window.__ModuleLoader__.load({
       const douyinPollSessionRef = useRef(0)
       const douyinPollTimerRef = useRef(undefined)
       const libraryDirDirtyRef = useRef(false)
+      const downloadDirDirtyRef = useRef(false)
 
       async function load(showSpinner = true) {
         if (showSpinner && aliveRef.current) setLoading(true)
@@ -1245,6 +1265,9 @@ window.__ModuleLoader__.load({
           setSnapshot(next)
           if (!libraryDirDirtyRef.current && typeof next.library?.dir === 'string') {
             setLibraryDirDraft(next.library.dir)
+          }
+          if (!downloadDirDirtyRef.current && typeof next.settings?.downloadDir === 'string') {
+            setDownloadDirDraft(next.settings.downloadDir)
           }
         } catch (problem) {
           if (aliveRef.current) setError(`${t('loadFailed')}：${safeErrorText(problem)}`)
@@ -1718,6 +1741,36 @@ window.__ModuleLoader__.load({
               : { ...previous, settings, library: { ...previous.library, dir: settings.libraryDir } })
             flash(t('libraryPathSaved'))
           }
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function changeDownloadDirectory() {
+        if (busy !== '') return
+        const target = downloadDirDraft.trim()
+        if (target === '') return
+        if (snapshot !== null && target === snapshot.settings.downloadDir) {
+          setWarning(t('downloadPathSame'))
+          return
+        }
+        setError('')
+        setWarning('')
+        setExportResult('')
+        setBusy('download-save')
+        try {
+          const settings = await api.updateSettings({ downloadDir: target })
+          if (!aliveRef.current) return
+          if (settings === null || typeof settings !== 'object' || typeof settings.downloadDir !== 'string') {
+            throw new Error('empty settings')
+          }
+          downloadDirDirtyRef.current = false
+          setDownloadDirDraft(settings.downloadDir)
+          setSnapshot((previous) => previous === null ? previous : { ...previous, settings })
+          flash(t('downloadPathSaved'))
           await load(false)
         } catch (problem) {
           if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
@@ -2233,6 +2286,35 @@ window.__ModuleLoader__.load({
                       h('span', null, formatDateTime(video.updatedAt))))))))
       }
 
+      function renderDownload() {
+        const current = typeof snapshot.settings.downloadDir === 'string' ? snapshot.settings.downloadDir : ''
+        return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+          h('div', { className: 'dsh-vm-block dsh-vm-block-first' },
+            h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-download-dir' }, t('downloadPath')),
+            h('input', {
+              id: 'dsh-vm-download-dir',
+              type: 'text',
+              className: 'dsh-vm-input',
+              spellCheck: false,
+              placeholder: t('downloadPathPlaceholder'),
+              value: downloadDirDraft,
+              disabled: busy !== '' || saving,
+              onChange: (event) => {
+                downloadDirDirtyRef.current = true
+                setDownloadDirDraft(event.target.value)
+              },
+            }),
+            h('p', { className: 'dsh-vm-hint' }, t('downloadPathHint')),
+            h('div', { className: 'dsh-vm-account-actions' },
+              h(SettingsButton, {
+                variant: 'primary',
+                busy: busy === 'download-save',
+                disabled: busy !== '' || saving || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
+                onClick: () => void changeDownloadDirectory(),
+              }, t('downloadPathSave'))),
+            current !== '' ? h('p', { className: 'dsh-vm-hint' }, `${t('downloadCurrentDir')}：${current}`) : null))
+      }
+
       function renderDesktop() {
         const desktop = snapshot.desktop
         const admin = desktop.admin
@@ -2399,6 +2481,9 @@ window.__ModuleLoader__.load({
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('libraryTitle'), description: t('libraryDesc') }),
           renderLibrary()),
+        h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('downloadTitle'), description: t('downloadDesc') }),
+          renderDownload()),
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('desktopTitle'), description: t('desktopDesc') }),
           renderDesktop(),

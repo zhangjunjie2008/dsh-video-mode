@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  buildDownloadFormatSelector,
+  cookieHeaderToNetscape,
   mergeCaptionChunks,
+  normalizeDownloadQuality,
   parseCaptionBody,
   parseYoutubeUrl,
   pickCaptionEntry,
@@ -183,4 +186,34 @@ test('the bundled yt-dlp binaries are present with plausible sizes', () => {
     const path = join(import.meta.dirname, '..', 'vendor', 'yt-dlp', name)
     assert.equal(existsSync(path), true)
   }
+})
+
+test('download quality and yt-dlp format selector', () => {
+  assert.equal(normalizeDownloadQuality(undefined), '1080p')
+  assert.equal(normalizeDownloadQuality(''), '1080p')
+  assert.equal(normalizeDownloadQuality('720P'), '720p')
+  assert.equal(normalizeDownloadQuality('best'), 'best')
+  assert.throws(() => normalizeDownloadQuality('999p'), /下载画质/u)
+  const selector720 = buildDownloadFormatSelector('720p')
+  assert.match(selector720, /\[height<=720\]/u)
+  assert.match(selector720, /avc1/u)
+  assert.doesNotMatch(selector720, /\[height<=1440\]/u)
+  const best = buildDownloadFormatSelector('best')
+  assert.doesNotMatch(best, /height<=/u)
+  assert.match(best, /avc1/u)
+  assert.equal(buildDownloadFormatSelector('1080p', true), 'ba[ext=m4a]/ba/b')
+})
+
+test('Cookie headers convert to Netscape format for Bilibili and Douyin only', () => {
+  const bili = cookieHeaderToNetscape('bilibili', 'Cookie: SESSDATA=abc%2C123; bili_jct=xyz; bad name=nope; empty=')
+  assert.ok(bili !== undefined)
+  assert.match(bili, /# Netscape HTTP Cookie File/u)
+  assert.match(bili, /\.bilibili\.com\tTRUE\t\/\tTRUE\t0\tSESSDATA\tabc%2C123/u)
+  assert.match(bili, /\.bilibili\.com\tTRUE\t\/\tTRUE\t0\tbili_jct\txyz/u)
+  assert.doesNotMatch(bili, /bad name|empty=/u)
+  const douyin = cookieHeaderToNetscape('douyin', 'sessionid=one; ttwid=two')
+  assert.match(douyin, /\.douyin\.com\tTRUE\t\/\tTRUE\t0\tsessionid\tone/u)
+  assert.equal(cookieHeaderToNetscape('youtube', 'SID=abc'), undefined)
+  assert.equal(cookieHeaderToNetscape('bilibili', ''), undefined)
+  assert.equal(cookieHeaderToNetscape('douyin', 'sessionid=abc\ninjected=1'), undefined)
 })

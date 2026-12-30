@@ -13,6 +13,15 @@ import {
   watchVideo,
 } from '../watch-core.js'
 import { videoJumpUrl } from '../video-knowledge.js'
+import { downloadVideoMedia } from '../video-download.js'
+
+test('download-only refuses local files (they are already on this machine)', async (t) => {
+  const { base, clip } = await fixture(t)
+  await assert.rejects(
+    () => downloadVideoMedia({ url: clip, downloadDir: join(base, 'downloads') }),
+    /不需要再下载/u,
+  )
+})
 
 async function fixture(t) {
   const base = await mkdtemp(join(tmpdir(), 'dsh-vm-local-'))

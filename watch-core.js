@@ -2729,6 +2729,12 @@ export function renderValue(info) {
     } else if (probe.kind === 'video' || probe.kind === 'audio' || probe.kind === 'note' || probe.kind === 'image') {
       lines.push('用户确认要解析后，再调用 watch_video（不要传 probeOnly）。')
     }
+    if (probe.kind === 'video' || probe.kind === 'audio') {
+      lines.push(
+        '如果用户暂时不想消耗 token 解析，也可以选择「只下载、不解析」：请先向用户说明两个选择——解析（会消耗 token 并写入视频库/知识库）或只下载（仅保存原文件，不读取内容、不抽帧、不转写、不写入视频库/知识库，保存到设置里的下载目录），由用户明确决定。' +
+          '用户明确选择只下载（或一开始就只要求下载）时，调用 download_video({url})；下载完成后只向用户报告保存路径、文件名和大小，并停止。不要在下载后自动解析——必须等用户在对话里再次明确要求解析这个文件，才可对它调用 watch_video。',
+      )
+    }
   }
   if (info.progress !== undefined) {
     const progress = info.progress

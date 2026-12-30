@@ -60,6 +60,17 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct
 - Probing, frame extraction, contact sheets, caching and search stay on this machine; **the original file is never moved, modified or copied into the video library** — only frame images, transcripts and notes are stored. When narration transcription is enabled with a cloud speech provider, audio chunks are sent to that provider under its billing/privacy rules; without transcription, no audio is uploaded.
 - On-demand evidence reuses cached frames first. Keep the source file in place if you may need to extract uncached timestamps later; if it is moved or deleted, cached frames, transcripts and notes remain readable but new timestamps cannot be extracted.
 
+### Download only (no parsing) and the download directory
+
+- When you first send a video link, the agent probes with `watch_video({url, probeOnly:true})`, reports duration and estimated cost, and asks you to choose explicitly:
+  - **Parse the video**: call `watch_video` to extract frames / read captions / transcribe (per parse level and settings) and write the video library / knowledge base; this may spend model tokens and speech fees.
+  - **Download only**: call `download_video` to save the original file to the download directory. It does **not** read the content, extract frames, transcribe, parse, or write to the video library / knowledge base.
+  Without your explicit choice, the agent neither parses nor downloads; asking only for a download never triggers parsing, and asking for parsing never triggers a download behind your back.
+- Tool: `download_video({url, quality?, audioOnly?})`. `quality` defaults to `1080p`, options `360p / 480p / 720p / 1080p / 1440p / 2160p / best`; `audioOnly:true` downloads audio only and converts it to MP3 (requires local FFmpeg). Supports YouTube, Bilibili, Douyin videos, direct media URLs and sites yt-dlp supports; Douyin image posts and local files are not supported / not needed. If Bilibili / Douyin cookies are configured, they are used through a temporary yt-dlp cookie file that is deleted right after the download.
+- After downloading, the agent only reports the saved path, file name and size and must stop. It does **not** automatically call `watch_video`, `read` or any other tool to access the downloaded file's contents. Only when you explicitly reply in the conversation asking to parse, play or summarize that file may the local path be passed to `watch_video` — at that point its content is read and written to the library / knowledge base.
+- The download directory is configured under **Settings → Video mode → Download settings**: enter an absolute path; it is created automatically when missing. The default is `~/Downloads/dsh-video-mode` (on Windows typically `C:\\Users\\<name>\\Downloads\\dsh-video-mode`).
+- Downloads are implemented by the bundled yt-dlp, with no browser extension required; downloading still contacts the source video site over the network (same proxy settings).
+
 ### Search, evidence, and cross-video comparison
 
 The video library automatically indexes each video's transcript chunks, summary, key points, steps, commands and execution plan:
@@ -101,7 +112,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.19.0/dsh-video-mode-1.19.0.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.0/dsh-video-mode-1.20.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -240,6 +251,7 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - Browser-assisted Douyin sign-in launches a separate browser window with a temporary profile, reads the resulting cookies over loopback CDP, then closes and removes the temporary profile. CAPTCHAs, 2FA, and account actions stay with the user.
 - Frames, audio, images, transcripts, and notes remain local in the video library, by default `~/.dsh/video-library`.
 - Video features contact Bilibili, Douyin, YouTube, direct media hosts, and other third-party servers as needed. YouTube is accessed through the bundled yt-dlp or native page requests. Local files are read and decoded only on this machine and the original file is never uploaded (only when transcription is enabled with a cloud speech provider are audio chunks sent to that provider; its own terms and billing apply).
+- Download-only saves files to the download directory without writing to the video library / knowledge base; it still makes network requests to the source site, and configured Bilibili / Douyin cookies are used only in a temporary cookie file for that download and removed afterwards.
 - Tutorial execution uses whichever file, shell, browser, or desktop tools are installed in DSH, with the permissions those tools already have.
 
 ## Limitations and safety

@@ -9,6 +9,8 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, parse, relative, resolve } from 'node:path'
 
 export const DEFAULT_LIBRARY_ROOT = resolve(join(homedir(), '.dsh', 'video-library'))
+/** Default place for "download only" files; users can change it in settings. */
+export const DEFAULT_DOWNLOAD_DIR = resolve(join(homedir(), 'Downloads', 'dsh-video-mode'))
 
 function comparable(path) {
   const value = resolve(path)
@@ -24,25 +26,20 @@ function isWithin(parent, child) {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
-/**
- * Accept an absolute directory path, stripping the quotes Windows Explorer
- * adds to "Copy as path". Refuse system roots and an ancestor of the user's
- * home because cache clearing operates on children of this directory.
- */
-export function normalizeLibraryDir(value) {
-  if (typeof value !== 'string') throw new Error('视频库路径必须是文本')
+function normalizeMediaDir(value, label, example) {
+  if (typeof value !== 'string') throw new Error(`${label}必须是文本`)
   let text = value.trim()
   if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1).trim()
-  if (text === '') throw new Error('视频库路径不能为空')
-  if (text.length > 1024) throw new Error('视频库路径太长了')
-  if (!isAbsolute(text)) throw new Error('视频库路径必须是完整的绝对路径，例如 D:\\DSH\\video-library')
+  if (text === '') throw new Error(`${label}不能为空`)
+  if (text.length > 1024) throw new Error(`${label}太长了`)
+  if (!isAbsolute(text)) throw new Error(`${label}必须是完整的绝对路径，例如 ${example}`)
   const path = resolve(text)
-  if (samePath(path, parse(path).root)) throw new Error('不能把整个磁盘根目录设为视频库')
+  if (samePath(path, parse(path).root)) throw new Error(`不能把整个磁盘根目录设为${label}`)
 
   const home = resolve(homedir())
   // A target that contains the user's home (including home itself) is too broad.
-  if (isWithin(path, home)) throw new Error('不能把用户主目录或其上级目录设为视频库')
-  if (samePath(path, join(home, '.dsh'))) throw new Error('请使用专用子目录，不能直接用 .dsh 目录作为视频库')
+  if (isWithin(path, home)) throw new Error(`不能把用户主目录或其上级目录设为${label}`)
+  if (samePath(path, join(home, '.dsh'))) throw new Error(`请使用专用子目录，不能直接用 .dsh 目录作为${label}`)
 
   const protectedRoots = [
     process.env.SystemRoot,
@@ -53,12 +50,33 @@ export function normalizeLibraryDir(value) {
   ]
   for (const root of protectedRoots) {
     if (typeof root === 'string' && root !== '' && isWithin(root, path)) {
-      throw new Error('不能把系统目录或程序目录设为视频库')
+      throw new Error(`不能把系统目录或程序目录设为${label}`)
     }
   }
   if (existsSync(path) && !statSync(path).isDirectory()) {
-    throw new Error('视频库路径指向了一个文件，请填写目录')
+    throw new Error(`${label}指向了一个文件，请填写目录`)
   }
+  return path
+}
+
+/**
+ * Accept an absolute directory path, stripping the quotes Windows Explorer
+ * adds to "Copy as path". Refuse system roots and an ancestor of the user's
+ * home because cache clearing operates on children of this directory.
+ */
+export function normalizeLibraryDir(value) {
+  return normalizeMediaDir(value, '视频库路径', 'D:\\DSH\\video-library')
+}
+
+/** Validate the "download only" directory (same safety rules as the library). */
+export function normalizeDownloadDir(value) {
+  return normalizeMediaDir(value, '下载目录', 'D:\\Videos\\dsh-video-mode')
+}
+
+export async function prepareDownloadDirectory(value) {
+  const path = normalizeDownloadDir(value)
+  await mkdir(path, { recursive: true })
+  if (!(await stat(path)).isDirectory()) throw new Error('下载目录不是目录')
   return path
 }
 
