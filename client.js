@@ -487,6 +487,12 @@ window.__ModuleLoader__.load({
         .dsh-vm-select:disabled{cursor:default;opacity:.55;}
         .dsh-vm-input{box-sizing:border-box;width:100%;min-height:34px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;outline:none;resize:vertical;}
         .dsh-vm-input::placeholder{color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-path-row{display:flex;align-items:stretch;gap:8px;}
+        .dsh-vm-path-row .dsh-vm-input{flex:1;min-width:0;}
+        .dsh-vm-folder-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;min-height:34px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background .15s,border-color .15s,color .15s,opacity .15s;}
+        .dsh-vm-folder-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}
+        .dsh-vm-folder-btn:disabled{cursor:default;opacity:.5;}
+        .dsh-vm-folder-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px;}
         .dsh-vm-price{display:inline-flex;align-items:center;gap:6px;}
         .dsh-vm-price-input{width:104px;min-height:30px;padding:4px 8px;text-align:right;}
         .dsh-vm-price-unit{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;}
@@ -586,6 +592,23 @@ window.__ModuleLoader__.load({
 
     function SettingsBadge({ tone, children }) {
       return h('span', { className: `dsh-vm-badge${tone === undefined ? '' : ` ${tone}`}` }, children)
+    }
+
+    function FolderGlyph({ size = 16 }) {
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        'aria-hidden': true,
+        focusable: 'false',
+      },
+      h('path', {
+        d: 'M1.75 4.1c0-.5.4-.9.9-.9h3.1l1.3 1.4h6.35c.5 0 .9.4.9.9v6.4c0 .5-.4.9-.9.9H2.65c-.5 0-.9-.4-.9-.9V4.1Z',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.3,
+        strokeLinejoin: 'round',
+      }))
     }
 
     function SettingsSwitch({ checked, onChange, disabled, label }) {
@@ -844,7 +867,7 @@ window.__ModuleLoader__.load({
       libraryDesc: '抽到的帧、图文图片、转写和笔记都保存在本地；可自定义视频库目录，清空缓存不会删除笔记。',
       libraryPath: '视频库路径',
       libraryPathPlaceholder: '例如 D:\\DSH\\video-library',
-      libraryPathHint: '支持换盘或任意绝对目录。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留，确认无误后可手动删除。',
+      libraryPathHint: '支持换盘或任意绝对目录，可点右侧文件夹图标选择（与新建工作区使用相同的系统文件夹选择器）。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留，确认无误后可手动删除。',
       librarySavePath: '仅切换目录',
       libraryMigrate: '迁移并切换',
       libraryPathSaved: '视频库目录已更新',
@@ -874,11 +897,13 @@ window.__ModuleLoader__.load({
       downloadDesc: '「只下载」模式会把视频/音频保存到这里的下载目录；不读取内容、不抽帧、不转写，也不会写入视频库或知识库。只有你在对话里之后明确要求解析时，才会访问下载文件的内容。',
       downloadPath: '下载保存目录',
       downloadPathPlaceholder: '例如 D:\\Videos\\dsh-video-mode',
-      downloadPathHint: '填写绝对路径；目录不存在时会自动创建。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
+      downloadPathHint: '可点右侧文件夹图标选择目录，或手动填写绝对路径；目录不存在时会自动创建。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
       downloadPathSave: '保存下载目录',
       downloadPathSaved: '下载目录已更新',
       downloadPathSame: '已经是当前的下载目录',
       downloadCurrentDir: '当前下载目录',
+      chooseFolder: '选择文件夹…',
+      folderPickerFailed: '无法打开文件夹选择器（当前会话可能不支持或处于远程模式），请手动填写绝对路径。',
       desktopTitle: '电脑操作与诊断',
       desktopDesc: '桌面工具按需加载，只把本次需要的工具加入上下文，不会把全部 schema 塞进每次请求。',
       desktopEnabled: '允许视频模式操作电脑',
@@ -1084,7 +1109,7 @@ window.__ModuleLoader__.load({
       libraryDesc: 'Extracted frames, image post pictures, transcripts, and notes are stored locally. You can choose a custom library directory; clearing the cache keeps your notes.',
       libraryPath: 'Video library path',
       libraryPathPlaceholder: 'For example D:\\DSH\\video-library',
-      libraryPathHint: 'Any absolute directory or drive is supported. “Switch directory” leaves old data where it is. “Migrate and switch” copies the current data to the new directory and keeps the old directory for your review.',
+      libraryPathHint: 'Any absolute directory or drive is supported; use the folder icon on the right to pick one with the same system folder chooser as New workspace. “Switch directory” leaves old data where it is. “Migrate and switch” copies the current data to the new directory and keeps the old directory for your review.',
       librarySavePath: 'Switch directory',
       libraryMigrate: 'Migrate and switch',
       libraryPathSaved: 'Video library directory updated',
@@ -1114,11 +1139,13 @@ window.__ModuleLoader__.load({
       downloadDesc: '“Download only” saves videos/audio to this download directory without reading content, extracting frames, transcribing, or writing to the video library / knowledge base. Downloaded files are accessed only after you explicitly ask in the conversation to parse them.',
       downloadPath: 'Download directory',
       downloadPathPlaceholder: 'For example D:\\Videos\\dsh-video-mode',
-      downloadPathHint: 'Absolute path; the folder is created automatically if missing. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg (for merging or MP3 extraction).',
+      downloadPathHint: 'Pick a folder with the icon on the right or type an absolute path; the folder is created automatically if missing. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg (for merging or MP3 extraction).',
       downloadPathSave: 'Save download directory',
       downloadPathSaved: 'Download directory updated',
       downloadPathSame: 'That is already the current download directory',
       downloadCurrentDir: 'Current download directory',
+      chooseFolder: 'Choose folder…',
+      folderPickerFailed: 'Could not open the folder chooser (this session may not support it or may be remote); please type the absolute path manually.',
       desktopTitle: 'Desktop actions and diagnostics',
       desktopDesc: 'Desktop tools are loaded on demand, so only the tools needed for this task enter the context instead of all schemas on every request.',
       desktopEnabled: 'Allow desktop actions in video mode',
@@ -1226,11 +1253,12 @@ window.__ModuleLoader__.load({
         h('span', { className: 'dsh-vm-account-meta-value' }, value))
     }
 
-    function VideoSettingsSection({ api, t }) {
+    function VideoSettingsSection({ api, t, pickDirectory }) {
       const [snapshot, setSnapshot] = useState(null)
       const [loading, setLoading] = useState(true)
       const [saving, setSaving] = useState(false)
       const [busy, setBusy] = useState('')
+      const [picking, setPicking] = useState('')
       const [error, setError] = useState('')
       const [warning, setWarning] = useState('')
       const [notice, setNotice] = useState('')
@@ -1749,6 +1777,35 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function browseDirectory(kind) {
+        if (busy !== '' || saving || picking !== '') return
+        if (typeof pickDirectory !== 'function') {
+          setWarning(t('folderPickerFailed'))
+          return
+        }
+        setError('')
+        setWarning('')
+        setExportResult('')
+        setPicking(kind)
+        try {
+          const picked = await pickDirectory()
+          if (!aliveRef.current) return
+          if (typeof picked === 'string' && picked.trim() !== '') {
+            if (kind === 'download') {
+              downloadDirDirtyRef.current = true
+              setDownloadDirDraft(picked.trim())
+            } else {
+              libraryDirDirtyRef.current = true
+              setLibraryDirDraft(picked.trim())
+            }
+          }
+        } catch {
+          if (aliveRef.current) setWarning(t('folderPickerFailed'))
+        } finally {
+          if (aliveRef.current) setPicking('')
+        }
+      }
+
       async function changeDownloadDirectory() {
         if (busy !== '') return
         const target = downloadDirDraft.trim()
@@ -2203,31 +2260,40 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
           h('div', { className: 'dsh-vm-block dsh-vm-block-first' },
             h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-library-dir' }, t('libraryPath')),
-            h('input', {
-              id: 'dsh-vm-library-dir',
-              type: 'text',
-              className: 'dsh-vm-input',
-              spellCheck: false,
-              placeholder: t('libraryPathPlaceholder'),
-              value: libraryDirDraft,
-              disabled: busy !== '' || saving,
-              onChange: (event) => {
-                libraryDirDirtyRef.current = true
-                setLibraryDirDraft(event.target.value)
-              },
-            }),
+            h('div', { className: 'dsh-vm-path-row' },
+              h('input', {
+                id: 'dsh-vm-library-dir',
+                type: 'text',
+                className: 'dsh-vm-input',
+                spellCheck: false,
+                placeholder: t('libraryPathPlaceholder'),
+                value: libraryDirDraft,
+                disabled: busy !== '' || saving || picking !== '',
+                onChange: (event) => {
+                  libraryDirDirtyRef.current = true
+                  setLibraryDirDraft(event.target.value)
+                },
+              }),
+              h('button', {
+                type: 'button',
+                className: 'dsh-vm-folder-btn',
+                title: t('chooseFolder'),
+                'aria-label': t('chooseFolder'),
+                disabled: busy !== '' || saving || picking !== '',
+                onClick: () => void browseDirectory('library'),
+              }, h(FolderGlyph, { size: 16 }))),
             h('p', { className: 'dsh-vm-hint' }, t('libraryPathHint')),
             h('div', { className: 'dsh-vm-account-actions' },
               h(SettingsButton, {
                 variant: 'primary',
                 busy: busy === 'library-migrate',
-                disabled: busy !== '' || saving || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                disabled: busy !== '' || saving || picking !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
                 onClick: () => void changeLibraryDirectory(true),
               }, t('libraryMigrate')),
               h(SettingsButton, {
                 variant: 'secondary',
                 busy: busy === 'library-save',
-                disabled: busy !== '' || saving || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                disabled: busy !== '' || saving || picking !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
                 onClick: () => void changeLibraryDirectory(false),
               }, t('librarySavePath')))),
           h(SettingsInfoRow, { label: t('libraryCount') },
@@ -2291,25 +2357,34 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
           h('div', { className: 'dsh-vm-block dsh-vm-block-first' },
             h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-download-dir' }, t('downloadPath')),
-            h('input', {
-              id: 'dsh-vm-download-dir',
-              type: 'text',
-              className: 'dsh-vm-input',
-              spellCheck: false,
-              placeholder: t('downloadPathPlaceholder'),
-              value: downloadDirDraft,
-              disabled: busy !== '' || saving,
-              onChange: (event) => {
-                downloadDirDirtyRef.current = true
-                setDownloadDirDraft(event.target.value)
-              },
-            }),
+            h('div', { className: 'dsh-vm-path-row' },
+              h('input', {
+                id: 'dsh-vm-download-dir',
+                type: 'text',
+                className: 'dsh-vm-input',
+                spellCheck: false,
+                placeholder: t('downloadPathPlaceholder'),
+                value: downloadDirDraft,
+                disabled: busy !== '' || saving || picking !== '',
+                onChange: (event) => {
+                  downloadDirDirtyRef.current = true
+                  setDownloadDirDraft(event.target.value)
+                },
+              }),
+              h('button', {
+                type: 'button',
+                className: 'dsh-vm-folder-btn',
+                title: t('chooseFolder'),
+                'aria-label': t('chooseFolder'),
+                disabled: busy !== '' || saving || picking !== '',
+                onClick: () => void browseDirectory('download'),
+              }, h(FolderGlyph, { size: 16 }))),
             h('p', { className: 'dsh-vm-hint' }, t('downloadPathHint')),
             h('div', { className: 'dsh-vm-account-actions' },
               h(SettingsButton, {
                 variant: 'primary',
                 busy: busy === 'download-save',
-                disabled: busy !== '' || saving || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
+                disabled: busy !== '' || saving || picking !== '' || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
                 onClick: () => void changeDownloadDirectory(),
               }, t('downloadPathSave'))),
             current !== '' ? h('p', { className: 'dsh-vm-hint' }, `${t('downloadCurrentDir')}：${current}`) : null))
@@ -2636,10 +2711,26 @@ window.__ModuleLoader__.load({
           }))
     }
 
+    async function pickHostDirectory(ctx, host = globalThis) {
+      // Mirror DSH's own native directory-picker flow: in the desktop app the
+      // preload exposes __DSH_DIRECTORY_PICKER__.pick(); ordinary web sessions
+      // fall back to the uiWorkspace service (Host-native chooser / browse).
+      const desktop = host?.__DSH_DIRECTORY_PICKER__
+      if (desktop !== undefined && desktop !== null && typeof desktop.pick === 'function') {
+        return await desktop.pick()
+      }
+      const service = (typeof ctx?.get === 'function' ? ctx.get('uiWorkspace') : undefined) ?? ctx?.uiWorkspace
+      if (service !== undefined && service !== null && typeof service.pickDirectory === 'function') {
+        return await service.pickDirectory()
+      }
+      throw new Error('directory picker unavailable')
+    }
+
     return {
-      inject: ['slots', 'sessions', 'conversation', 'inputTriggers', 'locale', 'remote', 'typert'],
+      inject: ['slots', 'sessions', 'conversation', 'inputTriggers', 'locale', 'remote', 'typert', 'uiWorkspace'],
       apply(ctx) {
         const t = ctx.locale.bind(VIDEO_MODE_LOCALE_NS)
+        const pickDirectory = () => pickHostDirectory(ctx)
         ctx.effect(
           () => ctx.locale.register(VIDEO_MODE_LOCALE_NS, VIDEO_MODE_UI_LOCALES),
           'video-mode: locale dictionaries',
@@ -2702,7 +2793,7 @@ window.__ModuleLoader__.load({
           order: 21,
           label: () => t('nav'),
           locale: VIDEO_MODE_LOCALE_NS,
-          inject: () => ({ api, t }),
+          inject: () => ({ api, t, pickDirectory }),
         }, VideoSettingsSection))
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
@@ -2725,6 +2816,7 @@ window.__ModuleLoader__.load({
         insertVideoLink,
         uiLocales: VIDEO_MODE_UI_LOCALES,
         remoteDescriptors: buildRemoteDescriptors,
+        pickHostDirectory,
       },
     }
   },

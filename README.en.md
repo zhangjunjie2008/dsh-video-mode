@@ -68,7 +68,7 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct
   Without your explicit choice, the agent neither parses nor downloads; asking only for a download never triggers parsing, and asking for parsing never triggers a download behind your back.
 - Tool: `download_video({url, quality?, audioOnly?})`. `quality` defaults to `1080p`, options `360p / 480p / 720p / 1080p / 1440p / 2160p / best`; `audioOnly:true` downloads audio only and converts it to MP3 (requires local FFmpeg). Supports YouTube, Bilibili, Douyin videos, direct media URLs and sites yt-dlp supports; Douyin image posts and local files are not supported / not needed. If Bilibili / Douyin cookies are configured, they are used through a temporary yt-dlp cookie file that is deleted right after the download.
 - After downloading, the agent only reports the saved path, file name and size and must stop. It does **not** automatically call `watch_video`, `read` or any other tool to access the downloaded file's contents. Only when you explicitly reply in the conversation asking to parse, play or summarize that file may the local path be passed to `watch_video` — at that point its content is read and written to the library / knowledge base.
-- The download directory is configured under **Settings → Video mode → Download settings**: enter an absolute path; it is created automatically when missing. The default is `~/Downloads/dsh-video-mode` (on Windows typically `C:\\Users\\<name>\\Downloads\\dsh-video-mode`).
+- The download directory is configured under **Settings → Video mode → Download settings**: type an absolute path or click the **folder icon** on the right of the input to open the system folder chooser; it is created automatically when missing. The default is `~/Downloads/dsh-video-mode` (on Windows typically `C:\\Users\\<name>\\Downloads\\dsh-video-mode`).
 - Downloads are implemented by the bundled yt-dlp, with no browser extension required; downloading still contacts the source video site over the network (same proxy settings).
 
 ### Search, evidence, and cross-video comparison
@@ -103,6 +103,8 @@ The video library automatically indexes each video's transcript chunks, summary,
 
 Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, enable or choose a speech provider and viewing preferences, choose DeepSeek model/speech price presets or custom rates, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
 
+The **video library directory** and **download directory** inputs both have a folder-icon button that calls DSH's own directory chooser (the desktop app opens the system folder dialog through the same DSH capability used by “New workspace”; ordinary local Web uses the Host directory picker; remote sessions without a picker show a hint to type the absolute path manually). After picking, the path fills the input; click “Switch directory / Migrate and switch” or “Save download directory” to apply it.
+
 ## Installation
 
 Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
@@ -112,7 +114,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.0/dsh-video-mode-1.20.0.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.1/dsh-video-mode-1.20.1.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.

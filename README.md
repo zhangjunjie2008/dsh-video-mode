@@ -68,7 +68,7 @@
   用户没有明确选择之前，不会擅自解析或下载；用户只要求下载时不会解析，只要求解析时也不会擅自下载。
 - 工具：`download_video({url, quality?, audioOnly?})`。`quality` 默认 `1080p`，可选 `360p / 480p / 720p / 1080p / 1440p / 2160p / best`；`audioOnly:true` 时只下载音频并转换为 MP3（需要本机 FFmpeg）。支持 YouTube、B 站、抖音视频、直链音视频以及 yt-dlp 支持的站点；抖音图文笔记与本地文件不支持/不需要下载。B 站 / 抖音已配置 Cookie 时会生成临时 Cookie 文件交给 yt-dlp 使用，用完后立即删除。
 - 下载完成后只向用户报告保存路径、文件名和大小；Agent 必须停止，**不会自动调用 `watch_video`、`read` 或其他工具访问下载文件的内容**。只有用户在对话里再次明确回复要求解析、播放或总结这个下载文件时，才会把它的本地路径交给 `watch_video`——到那时才会读取内容并写入视频库/知识库。
-- 下载目录在「设置 → 视频模式 → 下载设置」中修改：填写绝对路径，目录不存在时自动创建；默认 `~/Downloads/dsh-video-mode`（Windows 通常是 `C:\\Users\\<用户名>\\Downloads\\dsh-video-mode`）。
+- 下载目录在「设置 → 视频模式 → 下载设置」中修改：可手动填写绝对路径，也可点输入框右侧的**文件夹图标**打开系统文件夹选择器；目录不存在时自动创建；默认 `~/Downloads/dsh-video-mode`（Windows 通常是 `C:\\Users\\<用户名>\\Downloads\\dsh-video-mode`）。
 - 下载功能由插件内置的 yt-dlp 实现，不依赖浏览器扩展；代价是下载本身仍会通过网络访问对应视频站点（沿用相同的代理设置）。
 
 ### 检索、证据与跨视频对比
@@ -103,6 +103,7 @@
 
 在「设置 → 视频模式」中可以：
 
+- **视频库目录**与**下载目录**输入框右侧都有文件夹图标按钮：调用 DSH 自带的目录选择器（本地 DSH 桌面端会弹出系统文件夹选择窗口，与「新建工作区」使用同一套 DSH 能力；普通本地 Web 使用 Host 的目录选择器；远程/不支持选择器的会话会提示手动填写绝对路径）。选择后路径会填入输入框，再点「仅切换目录 / 迁移并切换」或「保存下载目录」生效。
 - 扫码登录哔哩哔哩，或用浏览器辅助扫码登录抖音；
 - 开启或选择语音识别 Provider、转写策略、每批画面数和看片密度；未检测到语音服务时，设置页会直接给出开启步骤；
 - 选择 DeepSeek 模型 / 语音价格预设，或使用自定义单价；
@@ -119,7 +120,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.0/dsh-video-mode-1.20.0.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.1/dsh-video-mode-1.20.1.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。

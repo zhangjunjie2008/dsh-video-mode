@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.1 — 2026-12-30
+
+- Settings → Video mode: the **video library directory** and **download directory** inputs now have a folder-icon button on the right that opens DSH's built-in directory chooser, using the same capability as “New workspace”. In the desktop app it uses the preload `__DSH_DIRECTORY_PICKER__.pick()` bridge; ordinary web sessions fall back to `uiWorkspace.pickDirectory()` (Host directory chooser/browse backend). If the folder chooser is unavailable (for example a remote session without picker access), a hint asks the user to type the absolute path manually. Cancelling leaves the draft unchanged; a picked path fills the input, and the existing Save / Switch / Migrate buttons apply it.
+- The client plugin now injects the `uiWorkspace` service; a new test covers the desktop bridge, uiWorkspace fallback and the unavailable case. Guidance text in both settings hints and READMEs mentions the folder button.
+- Tests: **76 passing**.
+
 ## 1.20.0 — 2026-12-30
 
 - **Download-only mode (no parsing, no knowledge-base writes)**: new tool `download_video({url, quality?, audioOnly?})`. It downloads a video/audio file with the bundled yt-dlp into the configured download directory and returns path/file name/size. It does not read the content, extract frames, transcribe, parse, or write to the video library / knowledge base. Local files are rejected (already on this machine); Douyin image posts are not supported. `quality` defaults to 1080p (options 360p/480p/720p/1080p/1440p/2160p/best); `audioOnly:true` extracts MP3 (requires FFmpeg). Bilibili/Douyin cookies are used via a temporary Netscape cookie file passed to yt-dlp and deleted immediately afterwards.

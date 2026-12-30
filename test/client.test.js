@@ -44,6 +44,47 @@ test('the client module uses the public package identity', () => {
   const descriptors = plugin.__test.remoteDescriptors()
   assert.equal(descriptors.length, 18)
   assert.ok(descriptors.every((item) => item.id.startsWith('dsh-video-mode#videoMode/')))
+  assert.ok(plugin.inject.includes('uiWorkspace'))
+})
+
+test('the folder picker uses DSH built-ins: desktop bridge first, then uiWorkspace.pickDirectory', async () => {
+  const { pickHostDirectory } = plugin.__test
+  const calls = []
+  const fakeHost = {
+    __DSH_DIRECTORY_PICKER__: {
+      pick: async () => {
+        calls.push('desktop')
+        return 'D:\\picked'
+      },
+    },
+  }
+  const ctx = {
+    uiWorkspace: {
+      pickDirectory: async () => {
+        calls.push('workspace')
+        return 'C:\\ws'
+      },
+    },
+    get: () => undefined,
+  }
+  assert.equal(await pickHostDirectory(ctx, fakeHost), 'D:\\picked')
+  assert.deepEqual(calls, ['desktop'])
+
+  const calls2 = []
+  const ctx2 = {
+    get: (name) => name === 'uiWorkspace'
+      ? {
+          pickDirectory: async () => {
+            calls2.push('workspace')
+            return null
+          },
+        }
+      : undefined,
+  }
+  assert.equal(await pickHostDirectory(ctx2, {}), null)
+  assert.deepEqual(calls2, ['workspace'])
+
+  await assert.rejects(() => pickHostDirectory({ get: () => undefined }, {}), /directory picker unavailable/u)
 })
 
 test('the client previews DeepSeek preset rates without waiting for a probe', () => {
