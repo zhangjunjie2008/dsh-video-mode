@@ -611,6 +611,31 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    function FolderOpenGlyph({ size = 16 }) {
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        'aria-hidden': true,
+        focusable: 'false',
+      },
+      h('path', {
+        d: 'M1.75 4.4c0-.5.4-.9.9-.9h2.9l1.25 1.35h5.55c.5 0 .9.4.9.9v1.35',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.3,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }),
+      h('path', {
+        d: 'M2.35 12.65l1.35-4.85c.13-.46.55-.77 1.03-.77h8.8c.72 0 1.24.7 1.02 1.38l-1.02 3.5c-.14.46-.56.74-1.04.74H2.35Z',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.3,
+        strokeLinejoin: 'round',
+      }))
+    }
+
     function SettingsSwitch({ checked, onChange, disabled, label }) {
       return h('button', {
         type: 'button',
@@ -867,7 +892,7 @@ window.__ModuleLoader__.load({
       libraryDesc: '抽到的帧、图文图片、转写和笔记都保存在本地；可自定义视频库目录，清空缓存不会删除笔记。',
       libraryPath: '视频库路径',
       libraryPathPlaceholder: '例如 D:\\DSH\\video-library',
-      libraryPathHint: '支持换盘或任意绝对目录，可点右侧文件夹图标选择（与新建工作区使用相同的系统文件夹选择器）。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留，确认无误后可手动删除。',
+      libraryPathHint: '支持换盘或任意绝对目录，可点右侧第一个文件夹图标选择（与新建工作区使用相同的系统文件夹选择器），点第二个“打开文件夹”图标可查看当前保存的目录。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留，确认无误后可手动删除。',
       librarySavePath: '仅切换目录',
       libraryMigrate: '迁移并切换',
       libraryPathSaved: '视频库目录已更新',
@@ -897,13 +922,15 @@ window.__ModuleLoader__.load({
       downloadDesc: '「只下载」模式会把视频/音频保存到这里的下载目录；不读取内容、不抽帧、不转写，也不会写入视频库或知识库。只有你在对话里之后明确要求解析时，才会访问下载文件的内容。',
       downloadPath: '下载保存目录',
       downloadPathPlaceholder: '例如 D:\\Videos\\dsh-video-mode',
-      downloadPathHint: '可点右侧文件夹图标选择目录，或手动填写绝对路径；目录不存在时会自动创建。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
+      downloadPathHint: '可点右侧第一个文件夹图标选择目录、点第二个“打开文件夹”图标查看当前保存的目录，或手动填写绝对路径；目录不存在时会自动创建。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
       downloadPathSave: '保存下载目录',
       downloadPathSaved: '下载目录已更新',
       downloadPathSame: '已经是当前的下载目录',
       downloadCurrentDir: '当前下载目录',
       chooseFolder: '选择文件夹…',
       folderPickerFailed: '无法打开文件夹选择器（当前会话可能不支持或处于远程模式），请手动填写绝对路径。',
+      openCurrentFolder: '打开当前目录',
+      openFolderFailed: '无法打开当前目录（当前会话可能不是本机桌面环境，或没有桌面打开权限）。',
       desktopTitle: '电脑操作与诊断',
       desktopDesc: '桌面工具按需加载，只把本次需要的工具加入上下文，不会把全部 schema 塞进每次请求。',
       desktopEnabled: '允许视频模式操作电脑',
@@ -1109,7 +1136,7 @@ window.__ModuleLoader__.load({
       libraryDesc: 'Extracted frames, image post pictures, transcripts, and notes are stored locally. You can choose a custom library directory; clearing the cache keeps your notes.',
       libraryPath: 'Video library path',
       libraryPathPlaceholder: 'For example D:\\DSH\\video-library',
-      libraryPathHint: 'Any absolute directory or drive is supported; use the folder icon on the right to pick one with the same system folder chooser as New workspace. “Switch directory” leaves old data where it is. “Migrate and switch” copies the current data to the new directory and keeps the old directory for your review.',
+      libraryPathHint: 'Any absolute directory or drive is supported; use the first folder icon on the right to pick one with the same system folder chooser as New workspace, or the second open-folder icon to view the currently saved directory. “Switch directory” leaves old data where it is. “Migrate and switch” copies the current data to the new directory and keeps the old directory for your review.',
       librarySavePath: 'Switch directory',
       libraryMigrate: 'Migrate and switch',
       libraryPathSaved: 'Video library directory updated',
@@ -1139,13 +1166,15 @@ window.__ModuleLoader__.load({
       downloadDesc: '“Download only” saves videos/audio to this download directory without reading content, extracting frames, transcribing, or writing to the video library / knowledge base. Downloaded files are accessed only after you explicitly ask in the conversation to parse them.',
       downloadPath: 'Download directory',
       downloadPathPlaceholder: 'For example D:\\Videos\\dsh-video-mode',
-      downloadPathHint: 'Pick a folder with the icon on the right or type an absolute path; the folder is created automatically if missing. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg (for merging or MP3 extraction).',
+      downloadPathHint: 'Pick a folder with the first icon on the right, view the currently saved folder with the second open-folder icon, or type an absolute path; the folder is created automatically if missing. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg (for merging or MP3 extraction).',
       downloadPathSave: 'Save download directory',
       downloadPathSaved: 'Download directory updated',
       downloadPathSame: 'That is already the current download directory',
       downloadCurrentDir: 'Current download directory',
       chooseFolder: 'Choose folder…',
       folderPickerFailed: 'Could not open the folder chooser (this session may not support it or may be remote); please type the absolute path manually.',
+      openCurrentFolder: 'Open current directory',
+      openFolderFailed: 'Could not open the current directory (this session may not be a local desktop or may lack desktop-open permission).',
       desktopTitle: 'Desktop actions and diagnostics',
       desktopDesc: 'Desktop tools are loaded on demand, so only the tools needed for this task enter the context instead of all schemas on every request.',
       desktopEnabled: 'Allow desktop actions in video mode',
@@ -1253,12 +1282,13 @@ window.__ModuleLoader__.load({
         h('span', { className: 'dsh-vm-account-meta-value' }, value))
     }
 
-    function VideoSettingsSection({ api, t, pickDirectory }) {
+    function VideoSettingsSection({ api, t, pickDirectory, openDirectory }) {
       const [snapshot, setSnapshot] = useState(null)
       const [loading, setLoading] = useState(true)
       const [saving, setSaving] = useState(false)
       const [busy, setBusy] = useState('')
       const [picking, setPicking] = useState('')
+      const [opening, setOpening] = useState('')
       const [error, setError] = useState('')
       const [warning, setWarning] = useState('')
       const [notice, setNotice] = useState('')
@@ -1806,6 +1836,28 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function openCurrentDirectory(kind) {
+        if (busy !== '' || saving || picking !== '' || opening !== '') return
+        const path = kind === 'download'
+          ? (typeof snapshot?.settings?.downloadDir === 'string' ? snapshot.settings.downloadDir : '')
+          : (typeof snapshot?.library?.dir === 'string' ? snapshot.library.dir : '')
+        if (path === '' || typeof openDirectory !== 'function') {
+          setWarning(t('openFolderFailed'))
+          return
+        }
+        setError('')
+        setWarning('')
+        setExportResult('')
+        setOpening(kind)
+        try {
+          await openDirectory(path)
+        } catch {
+          if (aliveRef.current) setWarning(t('openFolderFailed'))
+        } finally {
+          if (aliveRef.current) setOpening('')
+        }
+      }
+
       async function changeDownloadDirectory() {
         if (busy !== '') return
         const target = downloadDirDraft.trim()
@@ -2268,7 +2320,7 @@ window.__ModuleLoader__.load({
                 spellCheck: false,
                 placeholder: t('libraryPathPlaceholder'),
                 value: libraryDirDraft,
-                disabled: busy !== '' || saving || picking !== '',
+                disabled: busy !== '' || saving || picking !== '' || opening !== '',
                 onChange: (event) => {
                   libraryDirDirtyRef.current = true
                   setLibraryDirDraft(event.target.value)
@@ -2279,21 +2331,29 @@ window.__ModuleLoader__.load({
                 className: 'dsh-vm-folder-btn',
                 title: t('chooseFolder'),
                 'aria-label': t('chooseFolder'),
-                disabled: busy !== '' || saving || picking !== '',
+                disabled: busy !== '' || saving || picking !== '' || opening !== '',
                 onClick: () => void browseDirectory('library'),
-              }, h(FolderGlyph, { size: 16 }))),
+              }, h(FolderGlyph, { size: 16 })),
+              h('button', {
+                type: 'button',
+                className: 'dsh-vm-folder-btn',
+                title: t('openCurrentFolder'),
+                'aria-label': t('openCurrentFolder'),
+                disabled: busy !== '' || saving || picking !== '' || opening !== '',
+                onClick: () => void openCurrentDirectory('library'),
+              }, h(FolderOpenGlyph, { size: 16 }))),
             h('p', { className: 'dsh-vm-hint' }, t('libraryPathHint')),
             h('div', { className: 'dsh-vm-account-actions' },
               h(SettingsButton, {
                 variant: 'primary',
                 busy: busy === 'library-migrate',
-                disabled: busy !== '' || saving || picking !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                disabled: busy !== '' || saving || picking !== '' || opening !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
                 onClick: () => void changeLibraryDirectory(true),
               }, t('libraryMigrate')),
               h(SettingsButton, {
                 variant: 'secondary',
                 busy: busy === 'library-save',
-                disabled: busy !== '' || saving || picking !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                disabled: busy !== '' || saving || picking !== '' || opening !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
                 onClick: () => void changeLibraryDirectory(false),
               }, t('librarySavePath')))),
           h(SettingsInfoRow, { label: t('libraryCount') },
@@ -2365,7 +2425,7 @@ window.__ModuleLoader__.load({
                 spellCheck: false,
                 placeholder: t('downloadPathPlaceholder'),
                 value: downloadDirDraft,
-                disabled: busy !== '' || saving || picking !== '',
+                disabled: busy !== '' || saving || picking !== '' || opening !== '',
                 onChange: (event) => {
                   downloadDirDirtyRef.current = true
                   setDownloadDirDraft(event.target.value)
@@ -2376,15 +2436,23 @@ window.__ModuleLoader__.load({
                 className: 'dsh-vm-folder-btn',
                 title: t('chooseFolder'),
                 'aria-label': t('chooseFolder'),
-                disabled: busy !== '' || saving || picking !== '',
+                disabled: busy !== '' || saving || picking !== '' || opening !== '',
                 onClick: () => void browseDirectory('download'),
-              }, h(FolderGlyph, { size: 16 }))),
+              }, h(FolderGlyph, { size: 16 })),
+              h('button', {
+                type: 'button',
+                className: 'dsh-vm-folder-btn',
+                title: t('openCurrentFolder'),
+                'aria-label': t('openCurrentFolder'),
+                disabled: busy !== '' || saving || picking !== '' || opening !== '',
+                onClick: () => void openCurrentDirectory('download'),
+              }, h(FolderOpenGlyph, { size: 16 }))),
             h('p', { className: 'dsh-vm-hint' }, t('downloadPathHint')),
             h('div', { className: 'dsh-vm-account-actions' },
               h(SettingsButton, {
                 variant: 'primary',
                 busy: busy === 'download-save',
-                disabled: busy !== '' || saving || picking !== '' || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
+                disabled: busy !== '' || saving || picking !== '' || opening !== '' || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
                 onClick: () => void changeDownloadDirectory(),
               }, t('downloadPathSave'))),
             current !== '' ? h('p', { className: 'dsh-vm-hint' }, `${t('downloadCurrentDir')}：${current}`) : null))
@@ -2726,11 +2794,29 @@ window.__ModuleLoader__.load({
       throw new Error('directory picker unavailable')
     }
 
+    async function openHostDirectory(ctx, path) {
+      if (typeof path !== 'string' || path.trim() === '') throw new Error('empty directory path')
+      const remote = ctx?.remote ?? (typeof ctx?.get === 'function' ? ctx.get('remote') : undefined)
+      let desktopFiles = remote?.desktopFiles
+      if ((desktopFiles === undefined || desktopFiles === null) && typeof ctx?.get === 'function') {
+        desktopFiles = ctx.get('remote:desktopFiles')
+      }
+      if (desktopFiles === undefined || desktopFiles === null || typeof desktopFiles.open !== 'function') {
+        throw new Error('desktop file opener unavailable')
+      }
+      const result = await desktopFiles.open({ path: path.trim() })
+      if (result !== null && result !== undefined && result.ok === false) {
+        throw new Error(result?.error?.message ?? 'failed to open directory')
+      }
+      return true
+    }
+
     return {
       inject: ['slots', 'sessions', 'conversation', 'inputTriggers', 'locale', 'remote', 'typert', 'uiWorkspace'],
       apply(ctx) {
         const t = ctx.locale.bind(VIDEO_MODE_LOCALE_NS)
         const pickDirectory = () => pickHostDirectory(ctx)
+        const openDirectory = (path) => openHostDirectory(ctx, path)
         ctx.effect(
           () => ctx.locale.register(VIDEO_MODE_LOCALE_NS, VIDEO_MODE_UI_LOCALES),
           'video-mode: locale dictionaries',
@@ -2793,7 +2879,7 @@ window.__ModuleLoader__.load({
           order: 21,
           label: () => t('nav'),
           locale: VIDEO_MODE_LOCALE_NS,
-          inject: () => ({ api, t, pickDirectory }),
+          inject: () => ({ api, t, pickDirectory, openDirectory }),
         }, VideoSettingsSection))
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
@@ -2817,6 +2903,7 @@ window.__ModuleLoader__.load({
         uiLocales: VIDEO_MODE_UI_LOCALES,
         remoteDescriptors: buildRemoteDescriptors,
         pickHostDirectory,
+        openHostDirectory,
       },
     }
   },

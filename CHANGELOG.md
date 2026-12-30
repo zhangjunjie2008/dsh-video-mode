@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.2 — 2026-12-30
+
+- **Pure download: no probe, no reading**: when the user explicitly says “下载这个视频 / 只下载 / 帮我下载”, the agent no longer probes (`watch_video` with `probeOnly` — not even that) or reads any title, duration, description, captions, comments, frames or fees. It directly calls `download_video({url})`, and afterwards reports only the saved path, file name and size; it does not read, parse or otherwise touch the downloaded file. Only when the user sends a bare link without saying whether to parse or download does the agent probe first and let the user choose. The persona rules 1 and 14, both tool descriptions (`download_video`, `watch_video`) and the Chinese/English READMEs were updated to match.
+- **“Open current directory” button**: the video library directory and download directory rows in Settings → Video mode now have a second icon button (“打开当前目录 / Open current directory”). It uses DSH's built-in `desktopFiles.open` capability to open the currently saved folder directly in the system file manager — it only opens the folder and reads no media content; when the session is remote or lacks desktop-open permission a warning is shown and manual typing still works. The existing folder chooser button is unchanged.
+- New client test covers `openHostDirectory` (desktopFiles.open success, `remote:desktopFiles` fallback, error propagation, empty path and unavailable case). Tests: **77 passing**.
+
 ## 1.20.1 — 2026-12-30
 
 - Settings → Video mode: the **video library directory** and **download directory** inputs now have a folder-icon button on the right that opens DSH's built-in directory chooser, using the same capability as “New workspace”. In the desktop app it uses the preload `__DSH_DIRECTORY_PICKER__.pick()` bridge; ordinary web sessions fall back to `uiWorkspace.pickDirectory()` (Host directory chooser/browse backend). If the folder chooser is unavailable (for example a remote session without picker access), a hint asks the user to type the absolute path manually. Cancelling leaves the draft unchanged; a picked path fills the input, and the existing Save / Switch / Migrate buttons apply it.
