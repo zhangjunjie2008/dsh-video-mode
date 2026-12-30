@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.3 — 2026-12-30
+
+- **Download folder icon jumps straight to the current directory**: on the “下载保存目录” (download directory) input in Settings → Video mode, there is now a **single folder icon** on the right (no second icon, no folder-picker dialog for download). Clicking that folder icon immediately opens the current effective download directory in the system file manager via DSH's `desktopFiles.open` — it jumps to the current directory directly and reads no media content. Changing the download directory is done by typing an absolute path and clicking “保存下载目录”.
+- The **视频库目录** (video library) input keeps its single folder-icon system chooser (the extra open-folder icon added in 1.20.2 was removed).
+- Saving a download directory now validates and creates the folder on disk (`prepareDownloadDirectory`), and clicking the download folder icon also ensures the current folder exists before opening it.
+- Tool result hint and persona text updated to say clicking the folder icon next to the download path opens the current directory. Tests: **77 passing**.
+
 ## 1.20.2 — 2026-12-30
 
 - **Pure download: no probe, no reading**: when the user explicitly says “下载这个视频 / 只下载 / 帮我下载”, the agent no longer probes (`watch_video` with `probeOnly` — not even that) or reads any title, duration, description, captions, comments, frames or fees. It directly calls `download_video({url})`, and afterwards reports only the saved path, file name and size; it does not read, parse or otherwise touch the downloaded file. Only when the user sends a bare link without saying whether to parse or download does the agent probe first and let the user choose. The persona rules 1 and 14, both tool descriptions (`download_video`, `watch_video`) and the Chinese/English READMEs were updated to match.

@@ -19,10 +19,10 @@ import {
 } from './accounts.js'
 import { agentDesktopStatus, probeAgentDesktop } from './desktop.js'
 import { DouyinBrowserLogin } from './douyin-login.js'
-import { migrateLibraryData, normalizeLibraryDir, prepareLibraryDirectory } from './library-dir.js'
+import { migrateLibraryData, normalizeLibraryDir, prepareDownloadDirectory, prepareLibraryDirectory } from './library-dir.js'
 import { exportNotesFile } from './notes-export.js'
 import { SETTINGS_FILE, VideoSettingsStore, validateSettingsPatch } from './settings-store.js'
-import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.20.2'
+import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.20.3'
 
 export const inject = ['credentials']
 
@@ -300,6 +300,13 @@ export function apply(ctx) {
           accepted.libraryDir = await prepareLibraryDirectory(accepted.libraryDir)
         } catch (error) {
           throw new Error(`视频库目录不可用：${String(error?.message ?? error)}`)
+        }
+      }
+      if (accepted.downloadDir !== undefined) {
+        try {
+          accepted.downloadDir = await prepareDownloadDirectory(accepted.downloadDir)
+        } catch (error) {
+          throw new Error(`下载目录不可用：${String(error?.message ?? error)}`)
         }
       }
       const settings = await settingsStore.update(accepted)
