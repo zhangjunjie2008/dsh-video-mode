@@ -42,9 +42,10 @@ globalThis.Element = FakeElement
 test('the client module uses the public package identity', () => {
   assert.equal(globalThis.__videoModeDefinition.id, 'dsh-video-mode')
   const descriptors = plugin.__test.remoteDescriptors()
-  assert.equal(descriptors.length, 19)
+  assert.equal(descriptors.length, 20)
   assert.ok(descriptors.every((item) => item.id.startsWith('dsh-video-mode#videoMode/')))
   assert.ok(descriptors.some((item) => item.method === 'listDirectory'))
+  assert.ok(descriptors.some((item) => item.method === 'openInFileManager'))
   assert.ok(plugin.inject.includes('uiWorkspace'))
 })
 
@@ -86,46 +87,6 @@ test('the folder picker uses DSH built-ins: desktop bridge first, then uiWorkspa
   assert.deepEqual(calls2, ['workspace'])
 
   await assert.rejects(() => pickHostDirectory({ get: () => undefined }, {}), /directory picker unavailable/u)
-})
-
-test('open current directory uses DSH desktopFiles.open for the saved path only', async () => {
-  const { openHostDirectory } = plugin.__test
-  const calls = []
-  const ctx = {
-    remote: {
-      desktopFiles: {
-        open: async (request) => {
-          calls.push(request)
-          return { ok: true, value: { opened: true } }
-        },
-      },
-    },
-  }
-  assert.equal(await openHostDirectory(ctx, '  D:\\Downloads\\dsh-video-mode  '), true)
-  assert.deepEqual(calls, [{ path: 'D:\\Downloads\\dsh-video-mode' }])
-
-  const fallbackCalls = []
-  const ctxFallback = {
-    get: (name) => name === 'remote:desktopFiles'
-      ? {
-          open: async (request) => {
-            fallbackCalls.push(request)
-            return { ok: true, value: { opened: true } }
-          },
-        }
-      : undefined,
-  }
-  assert.equal(await openHostDirectory(ctxFallback, 'C:\\media'), true)
-  assert.deepEqual(fallbackCalls, [{ path: 'C:\\media' }])
-
-  await assert.rejects(
-    () => openHostDirectory({
-      remote: { desktopFiles: { open: async () => ({ ok: false, error: { message: 'nope' } }) } },
-    }, 'C:\\media'),
-    /nope/u,
-  )
-  await assert.rejects(() => openHostDirectory({ get: () => undefined }, 'C:\\media'), /unavailable/u)
-  await assert.rejects(() => openHostDirectory({ get: () => undefined }, '   '), /empty directory path/u)
 })
 
 test('the client previews DeepSeek preset rates without waiting for a probe', () => {

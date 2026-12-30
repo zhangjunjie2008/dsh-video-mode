@@ -71,6 +71,7 @@ export const REMOTE_METHODS = [
   makeDescriptor('clearCache', [{ name: 'scope', codec: STRING, description: 'frames, transcripts, or all.' }], 'Clear cached visual frames and/or transcripts while preserving notes.'),
   makeDescriptor('exportNotes', [], 'Export all notes to a Markdown file in the video library.'),
   makeDescriptor('listDirectory', [{ name: 'path', codec: STRING, description: 'Absolute directory to list; empty lists the user home.' }], 'List subdirectories and parent/drive ancestry for the in-app directory picker.'),
+  makeDescriptor('openInFileManager', [{ name: 'path', codec: STRING, description: 'Absolute directory path to open in the OS file manager.' }], 'Open a directory in the Host system file manager.'),
   makeDescriptor('desktopTest', [], 'Run an agent-desktop list-windows and snapshot smoke test.'),
   makeDescriptor('setAsrProvider', [{ name: 'providerId', codec: STRING, description: 'Speech provider id or auto.' }], 'Select the speech-to-text provider.'),
 ]

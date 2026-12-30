@@ -18,12 +18,12 @@ import {
   validateDouyinCookie,
 } from './accounts.js'
 import { agentDesktopStatus, probeAgentDesktop } from './desktop.js'
-import { listHostDirectory } from './dir-browser.js'
+import { listHostDirectory, openDirectoryOnHost } from './dir-browser.js'
 import { DouyinBrowserLogin } from './douyin-login.js'
 import { migrateLibraryData, normalizeLibraryDir, prepareDownloadDirectory, prepareLibraryDirectory } from './library-dir.js'
 import { exportNotesFile } from './notes-export.js'
 import { SETTINGS_FILE, VideoSettingsStore, validateSettingsPatch } from './settings-store.js'
-import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.22.0'
+import { LIBRARY_ROOT, diagnoseVideoLink, listVideoLibrary, setLibraryRoot } from './watch-core.js?v=1.22.1'
 
 export const inject = ['credentials']
 
@@ -553,6 +553,14 @@ export function apply(ctx) {
 
     async listDirectory(path) {
       return listHostDirectory(path)
+    },
+
+    async openInFileManager(path) {
+      try {
+        return await openDirectoryOnHost(path)
+      } catch (error) {
+        return { ok: false, message: String(error?.message ?? error) }
+      }
     },
 
     async desktopTest() {

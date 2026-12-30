@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
   ['clearCache', [['scope', 'string']]],
   ['exportNotes', []],
   ['listDirectory', [['path', 'string']]],
+  ['openInFileManager', [['path', 'string']]],
   ['desktopTest', []],
       ['setAsrProvider', [['providerId', 'string']]],
     ]
@@ -638,7 +639,7 @@ window.__ModuleLoader__.load({
      * and also offers opening that folder in the OS file manager.
      */
     function DirectoryPickerDialog({
-      kind, api, t, initialPath, onSelect, onClose, onFallbackPicker, onOpenInFileManager,
+      kind, api, t, initialPath, onSelect, onClose, onFallbackPicker,
     }) {
       const [listing, setListing] = useState(null)
       const [busy, setBusy] = useState(true)
@@ -781,10 +782,12 @@ window.__ModuleLoader__.load({
             onClick: () => void (async () => {
               setError('')
               try {
-                if (typeof onOpenInFileManager !== 'function') throw new Error('unavailable')
-                await onOpenInFileManager(currentPath)
-              } catch {
-                setError(t('openFolderFailed'))
+                const result = await api.openInFileManager(currentPath)
+                if (!result || result.ok !== true) {
+                  setError(typeof result?.message === 'string' && result.message !== '' ? result.message : t('openFolderFailed'))
+                }
+              } catch (problem) {
+                setError(`${t('openFolderFailed')}：${safeErrorText(problem)}`)
               }
             })(),
           }, t('dirBrowserOpenExplorer')),
@@ -1505,7 +1508,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'dsh-vm-account-meta-value' }, value))
     }
 
-    function VideoSettingsSection({ api, t, pickDirectory, openDirectory }) {
+    function VideoSettingsSection({ api, t, pickDirectory }) {
       const [snapshot, setSnapshot] = useState(null)
       const [loading, setLoading] = useState(true)
       const [saving, setSaving] = useState(false)
@@ -2861,7 +2864,6 @@ window.__ModuleLoader__.load({
             setDirBrowser('')
             void browseDirectory(kind)
           },
-          onOpenInFileManager: (path) => (typeof openDirectory === 'function' ? openDirectory(path) : Promise.reject(new Error('unavailable'))),
         }) : null)
     }
 
@@ -3026,29 +3028,11 @@ window.__ModuleLoader__.load({
       throw new Error('directory picker unavailable')
     }
 
-    async function openHostDirectory(ctx, path) {
-      if (typeof path !== 'string' || path.trim() === '') throw new Error('empty directory path')
-      const remote = ctx?.remote ?? (typeof ctx?.get === 'function' ? ctx.get('remote') : undefined)
-      let desktopFiles = remote?.desktopFiles
-      if ((desktopFiles === undefined || desktopFiles === null) && typeof ctx?.get === 'function') {
-        desktopFiles = ctx.get('remote:desktopFiles')
-      }
-      if (desktopFiles === undefined || desktopFiles === null || typeof desktopFiles.open !== 'function') {
-        throw new Error('desktop file opener unavailable')
-      }
-      const result = await desktopFiles.open({ path: path.trim() })
-      if (result !== null && result !== undefined && result.ok === false) {
-        throw new Error(result?.error?.message ?? 'failed to open directory')
-      }
-      return true
-    }
-
     return {
       inject: ['slots', 'sessions', 'conversation', 'inputTriggers', 'locale', 'remote', 'typert', 'uiWorkspace'],
       apply(ctx) {
         const t = ctx.locale.bind(VIDEO_MODE_LOCALE_NS)
         const pickDirectory = () => pickHostDirectory(ctx)
-        const openDirectory = (path) => openHostDirectory(ctx, path)
         ctx.effect(
           () => ctx.locale.register(VIDEO_MODE_LOCALE_NS, VIDEO_MODE_UI_LOCALES),
           'video-mode: locale dictionaries',
@@ -3111,7 +3095,7 @@ window.__ModuleLoader__.load({
           order: 21,
           label: () => t('nav'),
           locale: VIDEO_MODE_LOCALE_NS,
-          inject: () => ({ api, t, pickDirectory, openDirectory }),
+          inject: () => ({ api, t, pickDirectory }),
         }, VideoSettingsSection))
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
@@ -3135,7 +3119,6 @@ window.__ModuleLoader__.load({
         uiLocales: VIDEO_MODE_UI_LOCALES,
         remoteDescriptors: buildRemoteDescriptors,
         pickHostDirectory,
-        openHostDirectory,
       },
     }
   },
