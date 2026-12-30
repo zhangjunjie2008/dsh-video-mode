@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.5 — 2026-12-30
+
+- **Clear pre-restart message instead of silently opening the old system dialog**: when clicking the folder icon before the Host has been restarted (so `listDirectory` is not available on the running backend yet), the directory browser dialog now stays open and clearly tells the user to fully quit and reopen DSH, with an explicit optional **“使用系统文件夹选择器 / Use system folder picker”** button for temporary use. Previously it silently fell back to the system picker, which looked like the button ignored the current directory.
+- Verified end-to-end against a fresh 1.20.4+ Host instance (isolated profile and port): `downloadDir` loads in settings, folder icon opens `DirectoryPickerDialog` at the current directory, path Enter navigation, clicking subfolders, “选择此目录” filling the input and “保存下载目录” (`下载目录已更新` and auto-creating a missing folder on disk) all work.
+- Tests: **79 passing**.
+
 ## 1.20.4 — 2026-12-30
 
 - **One folder icon: opens at the currently selected directory AND lets you choose a directory**: clicking the folder icon next to the **download directory** or **video library directory** input in Settings → Video mode now opens a new in-app **directory browser dialog positioned directly at the currently selected folder** (the path in the input if non-empty, otherwise the current effective folder). Inside the dialog you can:

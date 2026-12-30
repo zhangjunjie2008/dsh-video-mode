@@ -108,7 +108,7 @@
   - 点击子文件夹进入、点「上一级」返回、点击盘符（Windows 下 `C:\`、`D:\` 等）切换磁盘、点「主目录」回到用户主目录，或在顶部路径框输入绝对路径后回车跳转；
   - 点击「选择此目录」把当前所在目录填回输入框（再点「仅切换目录 / 迁移并切换」或「保存下载目录」生效），或点「取消」放弃；
   - 点「在文件管理器中打开」在系统资源管理器中直接打开当前所在目录（只打开文件夹，不读取媒体内容）。
-  若 Host 尚未升级到含 `listDirectory` 接口的版本（例如刚安装还没重启 DSH），点击文件夹图标会自动回退为 DSH 自带的系统文件夹选择器。
+  若 Host 尚未重启到含 `listDirectory` 接口的版本（例如刚安装还没重启 DSH），窗口会明确提示先完整重启 DSH，并提供一个可选手动点击的「使用系统文件夹选择器」按钮，不会静默弹出错误的窗口。
 - 扫码登录哔哩哔哩，或用浏览器辅助扫码登录抖音；
 - 开启或选择语音识别 Provider、转写策略、每批画面数和看片密度；未检测到语音服务时，设置页会直接给出开启步骤；
 - 选择 DeepSeek 模型 / 语音价格预设，或使用自定义单价；
@@ -125,7 +125,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.4/dsh-video-mode-1.20.4.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.5/dsh-video-mode-1.20.5.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。

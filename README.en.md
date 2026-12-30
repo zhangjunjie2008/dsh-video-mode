@@ -110,7 +110,7 @@ Both the **video library directory** and **download directory** inputs have a si
 - click “Select this folder” to fill the input (then click “Switch directory / Migrate and switch” or “Save download directory” to apply), or Cancel;
 - click “Open in file manager” to open that folder in the system file manager (opens the folder only, reads no media content).
 
-If the Host backend has not been restarted into a version that provides `listDirectory` yet, clicking the folder icon automatically falls back to DSH's system folder picker.
+If the Host backend has not been restarted into a version that provides `listDirectory` yet, the dialog clearly asks you to fully restart DSH and offers an optional “Use system folder picker” button rather than silently opening a mismatched dialog.
 
 ## Installation
 
@@ -121,7 +121,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.4/dsh-video-mode-1.20.4.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.5/dsh-video-mode-1.20.5.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.

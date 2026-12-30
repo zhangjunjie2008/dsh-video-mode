@@ -645,6 +645,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
       const [pathDraft, setPathDraft] = useState(initialPath || '')
+      const [backendOld, setBackendOld] = useState(false)
       const aliveRef = useRef(true)
       const closeRef = useRef(onClose)
       closeRef.current = onClose
@@ -682,7 +683,7 @@ window.__ModuleLoader__.load({
           if (!aliveRef.current) return
           if (isInitial) {
             // Host has not been restarted into a version with listDirectory yet.
-            onFallbackPicker()
+            setBackendOld(true)
             return
           }
           setError(safeErrorText(problem) || t('folderPickerFailed'))
@@ -701,6 +702,99 @@ window.__ModuleLoader__.load({
       const parent = typeof listing?.parent === 'string' ? listing.parent : ''
       const home = typeof listing?.home === 'string' ? listing.home : ''
       const title = kind === 'download' ? t('dirBrowserTitleDownload') : t('dirBrowserTitleLibrary')
+
+      const bodyNodes = backendOld
+        ? [
+          h('div', { className: 'dsh-vm-dir-empty', style: { padding: '24px 20px', lineHeight: 1.7, textAlign: 'left', fontSize: '13px' } },
+            t('dirBrowserBackendOld')),
+        ]
+        : [
+          h('div', { className: 'dsh-vm-dir-toolbar' },
+            h(SettingsButton, {
+              variant: 'secondary', small: true,
+              disabled: busy || parent === '',
+              onClick: () => void goTo(parent),
+            }, t('dirBrowserUp')),
+            h(SettingsButton, {
+              variant: 'secondary', small: true,
+              disabled: busy || home === '',
+              onClick: () => void goTo(home),
+            }, t('dirBrowserHome')),
+            h('input', {
+              type: 'text',
+              className: 'dsh-vm-input dsh-vm-dir-path',
+              spellCheck: false,
+              placeholder: t('dirBrowserPathPlaceholder'),
+              'aria-label': t('dirBrowserPathPlaceholder'),
+              value: pathDraft,
+              onChange: (event) => setPathDraft(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter' && pathDraft.trim() !== '') {
+                  event.preventDefault()
+                  void goTo(pathDraft.trim())
+                }
+              },
+            }),
+            h(SettingsButton, {
+              variant: 'secondary', small: true,
+              disabled: busy || pathDraft.trim() === '',
+              onClick: () => void goTo(pathDraft.trim()),
+            }, t('dirBrowserGo'))),
+          roots.length > 0
+            ? h('div', { className: 'dsh-vm-dir-roots' },
+              roots.map((root) => h('button', {
+                key: root,
+                type: 'button',
+                className: `dsh-vm-dir-root${currentPath.startsWith(root.replace(/[\\/]+$/u, '')) ? ' active' : ''}`,
+                disabled: busy,
+                onClick: () => void goTo(root),
+              }, root)))
+            : null,
+          h('div', { className: 'dsh-vm-dir-current' }, `${t('dirBrowserCurrentLabel')}${currentPath || pathDraft}`),
+          notice !== '' ? h('div', { className: 'dsh-vm-dir-notice' }, notice) : null,
+          error !== '' ? h('div', { className: 'dsh-vm-dir-error' }, error) : null,
+          h('div', { className: 'dsh-vm-dir-list', role: 'listbox', 'aria-label': t('dirBrowserFoldersLabel') },
+            busy && listing === null
+              ? h('div', { className: 'dsh-vm-dir-empty' }, t('dirBrowserLoading'))
+              : folders.length === 0
+                ? h('div', { className: 'dsh-vm-dir-empty' }, t('dirBrowserEmpty'))
+                : folders.map((folder) => h('button', {
+                  key: folder.path,
+                  type: 'button',
+                  className: 'dsh-vm-dir-item',
+                  disabled: busy,
+                  title: folder.path,
+                  onClick: () => void goTo(folder.path),
+                }, h(FolderGlyph, { size: 14 }), h('span', null, folder.name)))),
+          listing?.truncated ? h('div', { className: 'dsh-vm-dir-current' }, t('dirBrowserTruncated')) : null,
+        ]
+
+      const footerNode = backendOld
+        ? h('div', { className: 'dsh-vm-dir-foot' },
+          h(SettingsButton, { variant: 'secondary', onClick: onFallbackPicker }, t('dirBrowserUseSystemPicker')),
+          h('div', { className: 'dsh-vm-dir-foot-right' },
+            h(SettingsButton, { variant: 'primary', onClick: onClose }, t('dirBrowserClose'))))
+        : h('div', { className: 'dsh-vm-dir-foot' },
+          h(SettingsButton, {
+            variant: 'secondary',
+            disabled: currentPath === '',
+            onClick: () => void (async () => {
+              setError('')
+              try {
+                if (typeof onOpenInFileManager !== 'function') throw new Error('unavailable')
+                await onOpenInFileManager(currentPath)
+              } catch {
+                setError(t('openFolderFailed'))
+              }
+            })(),
+          }, t('dirBrowserOpenExplorer')),
+          h('div', { className: 'dsh-vm-dir-foot-right' },
+            h(SettingsButton, { variant: 'secondary', onClick: onClose }, t('dirBrowserCancel')),
+            h(SettingsButton, {
+              variant: 'primary',
+              disabled: busy || currentPath === '',
+              onClick: () => onSelect(currentPath),
+            }, t('dirBrowserChooseThis'))))
 
       return h('div', {
         className: 'dsh-vm-dir-overlay',
@@ -724,85 +818,8 @@ window.__ModuleLoader__.load({
           'aria-label': t('dirBrowserClose'),
           onClick: onClose,
         }, '×')),
-      h('div', { className: 'dsh-vm-dir-toolbar' },
-        h(SettingsButton, {
-          variant: 'secondary', small: true,
-          disabled: busy || parent === '',
-          onClick: () => void goTo(parent),
-        }, t('dirBrowserUp')),
-        h(SettingsButton, {
-          variant: 'secondary', small: true,
-          disabled: busy || home === '',
-          onClick: () => void goTo(home),
-        }, t('dirBrowserHome')),
-        h('input', {
-          type: 'text',
-          className: 'dsh-vm-input dsh-vm-dir-path',
-          spellCheck: false,
-          placeholder: t('dirBrowserPathPlaceholder'),
-          'aria-label': t('dirBrowserPathPlaceholder'),
-          value: pathDraft,
-          onChange: (event) => setPathDraft(event.target.value),
-          onKeyDown: (event) => {
-            if (event.key === 'Enter' && pathDraft.trim() !== '') {
-              event.preventDefault()
-              void goTo(pathDraft.trim())
-            }
-          },
-        }),
-        h(SettingsButton, {
-          variant: 'secondary', small: true,
-          disabled: busy || pathDraft.trim() === '',
-          onClick: () => void goTo(pathDraft.trim()),
-        }, t('dirBrowserGo'))),
-      roots.length > 0
-        ? h('div', { className: 'dsh-vm-dir-roots' },
-          roots.map((root) => h('button', {
-            key: root,
-            type: 'button',
-            className: `dsh-vm-dir-root${currentPath.startsWith(root.replace(/[\\/]+$/u, '')) ? ' active' : ''}`,
-            disabled: busy,
-            onClick: () => void goTo(root),
-          }, root)))
-        : null,
-      h('div', { className: 'dsh-vm-dir-current' }, `${t('dirBrowserCurrentLabel')}${currentPath || pathDraft}`),
-      notice !== '' ? h('div', { className: 'dsh-vm-dir-notice' }, notice) : null,
-      error !== '' ? h('div', { className: 'dsh-vm-dir-error' }, error) : null,
-      h('div', { className: 'dsh-vm-dir-list', role: 'listbox', 'aria-label': t('dirBrowserFoldersLabel') },
-        busy && listing === null
-          ? h('div', { className: 'dsh-vm-dir-empty' }, t('dirBrowserLoading'))
-          : folders.length === 0
-            ? h('div', { className: 'dsh-vm-dir-empty' }, t('dirBrowserEmpty'))
-            : folders.map((folder) => h('button', {
-              key: folder.path,
-              type: 'button',
-              className: 'dsh-vm-dir-item',
-              disabled: busy,
-              title: folder.path,
-              onClick: () => void goTo(folder.path),
-            }, h(FolderGlyph, { size: 14 }), h('span', null, folder.name)))),
-      listing?.truncated ? h('div', { className: 'dsh-vm-dir-current' }, t('dirBrowserTruncated')) : null,
-      h('div', { className: 'dsh-vm-dir-foot' },
-        h(SettingsButton, {
-          variant: 'secondary',
-          disabled: currentPath === '',
-          onClick: () => void (async () => {
-            setError('')
-            try {
-              if (typeof onOpenInFileManager !== 'function') throw new Error('unavailable')
-              await onOpenInFileManager(currentPath)
-            } catch {
-              setError(t('openFolderFailed'))
-            }
-          })(),
-        }, t('dirBrowserOpenExplorer')),
-        h('div', { className: 'dsh-vm-dir-foot-right' },
-          h(SettingsButton, { variant: 'secondary', onClick: onClose }, t('dirBrowserCancel')),
-          h(SettingsButton, {
-            variant: 'primary',
-            disabled: busy || currentPath === '',
-            onClick: () => onSelect(currentPath),
-          }, t('dirBrowserChooseThis'))))))
+        ...bodyNodes,
+        footerNode))
     }
 
 
@@ -1114,6 +1131,8 @@ window.__ModuleLoader__.load({
       dirBrowserOpenExplorer: '在文件管理器中打开',
       dirBrowserCancel: '取消',
       dirBrowserChooseThis: '选择此目录',
+      dirBrowserBackendOld: '当前运行的还是旧版后端（尚未重启加载新接口），所以现在无法读取目录列表。请先完整退出并重新打开 DSH：重启后点击文件夹图标就会直接在当前选择的目录打开本窗口，并能继续选择其它目录或在文件管理器中打开。如果需要现在临时选目录，也可以点左下角「使用系统文件夹选择器」。',
+      dirBrowserUseSystemPicker: '使用系统文件夹选择器',
       folderPickerFailed: '无法打开文件夹选择器（当前会话可能不支持或处于远程模式），请手动填写绝对路径。',
       openCurrentFolder: '打开当前目录',
       openFolderFailed: '无法打开当前目录（当前会话可能不是本机桌面环境，或没有桌面打开权限）。',
@@ -1374,6 +1393,8 @@ window.__ModuleLoader__.load({
       dirBrowserOpenExplorer: 'Open in file manager',
       dirBrowserCancel: 'Cancel',
       dirBrowserChooseThis: 'Select this folder',
+      dirBrowserBackendOld: 'The Host backend currently running is still the old version (not restarted to load the new API), so directory listing is unavailable right now. Please fully quit and reopen DSH: after restarting, clicking the folder icon opens this dialog right at the currently selected folder, where you can choose another folder or open it in the file manager. To pick a folder temporarily with the old system dialog, click "Use system folder picker" below.',
+      dirBrowserUseSystemPicker: 'Use system folder picker',
       folderPickerFailed: 'Could not open the folder chooser (this session may not support it or may be remote); please type the absolute path manually.',
       openCurrentFolder: 'Open current directory',
       openFolderFailed: 'Could not open the current directory (this session may not be a local desktop or may lack desktop-open permission).',
