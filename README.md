@@ -6,6 +6,8 @@
 
 它会在 DSH 的模式选择器中加入 **视频模式**。只有切到这个模式时，Agent 才获得 `watch_video` 和 `video_notes` 工具，标准模式不会额外占用图片和工具 token。
 
+**支持平台**：哔哩哔哩、抖音（视频 / 图文）、**YouTube**（watch、youtu.be、Shorts、live、embed）、直链视频 / 音频；其它网页目前只读取标题与简介。在「设置 → 视频模式」顶部也会直接显示支持平台与账号说明；YouTube 无需登录，B 站 / 抖音登录可提高受限内容成功率。
+
 > 这是非官方社区插件，与 DeepSeek、哔哩哔哩、抖音及其关联公司没有隶属或背书关系。
 
 ![费用估算：内置 DeepSeek 模型与语音价格预设](assets/screenshot-1.png)
@@ -21,7 +23,7 @@
 3. **执行与验收**：直接说“照着那个视频做”，Agent 会读回计划，逐步调用浏览器、桌面与文件工具照做，并记录验收结果。
 4. **留下记录**：笔记、步骤、时间点与验收结果保存在本地视频库，跨会话可读回、可导出。
 
-它专注 **B 站、抖音（含抖音图文笔记）与直链视频**，也把 DSH 官方语音识别服务接进了旁白转写；你不必为了“看个教程”再换一个插件。
+它专注 **B 站、抖音（含抖音图文笔记）、YouTube 与直链视频**，也把 DSH 官方语音识别服务接进了旁白转写；你不必为了“看个教程”再换一个插件。
 
 ## 功能
 
@@ -97,7 +99,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.0/dsh-video-mode-1.18.0.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.2/dsh-video-mode-1.18.2.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。

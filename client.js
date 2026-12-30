@@ -507,16 +507,24 @@ window.__ModuleLoader__.load({
         .dsh-vm-loading{display:flex;align-items:center;gap:8px;padding:28px 0;color:var(--dsw-alias-label-tertiary);font-size:13px;}
         .dsh-vm-spinner{display:inline-block;flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dsh-vm-spin .8s linear infinite;}
         @keyframes dsh-vm-spin{to{transform:rotate(360deg);}}
-        .dsh-vm-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:start;}
-        .dsh-vm-account{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);}
-        .dsh-vm-account-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+        .dsh-vm-platforms{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);}
+        .dsh-vm-platform-tags{display:flex;flex-wrap:wrap;gap:8px;}
+        .dsh-vm-platform-tag{display:inline-flex;align-items:center;min-height:24px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-weight:500;white-space:nowrap;}
+        .dsh-vm-platforms .dsh-vm-hint{margin:0;}
+        .dsh-vm-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:stretch;}
+        .dsh-vm-account{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);min-width:0;box-sizing:border-box;height:100%;}
+        .dsh-vm-account-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px;}
         .dsh-vm-account-title{margin:0;font-size:14px;font-weight:600;}
-        .dsh-vm-account-desc{margin:0;font-size:12px;line-height:1.65;color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-account-desc{margin:0;font-size:12px;line-height:1.65;color:var(--dsw-alias-label-tertiary);min-height:4.95em;}
         .dsh-vm-account-meta{display:flex;flex-direction:column;gap:5px;font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);}
         .dsh-vm-account-meta-row{display:flex;justify-content:space-between;gap:12px;}
         .dsh-vm-account-meta-key{color:var(--dsw-alias-label-tertiary);}
         .dsh-vm-account-meta-value{min-width:0;text-align:right;word-break:break-word;}
+        .dsh-vm-account-body{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;}
+        .dsh-vm-account-body .dsh-vm-hint{margin:0;}
         .dsh-vm-account-actions{display:flex;flex-wrap:wrap;gap:8px;}
+        .dsh-vm-account-actions-bottom{margin-top:auto;padding-top:2px;}
+        .dsh-vm-account .dsh-vm-btn{min-width:84px;}
         .dsh-vm-qr{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);}
         .dsh-vm-browser-qr{align-items:flex-start;padding:14px 16px;background:var(--dsw-alias-bg-layer-2);}
         .dsh-vm-browser-qr .dsh-vm-qr-text{text-align:left;}
@@ -696,6 +704,13 @@ window.__ModuleLoader__.load({
       nav: '视频模式',
       title: '视频模式',
       subtitle: '设置视频读取、账号、缓存和电脑操作的默认行为。',
+      platformsTitle: '支持平台',
+      platformsDesc: '可直接粘贴视频链接、BV 号、抖音分享文案或 YouTube 链接。',
+      platformTagBilibili: '哔哩哔哩',
+      platformTagDouyin: '抖音 · 视频 / 图文',
+      platformTagYoutube: 'YouTube',
+      platformTagDirect: '直链视频 / 音频',
+      platformsNote: 'YouTube 由插件内置的 yt-dlp 解析，无需在这里登录；B 站 / 抖音登录可提高需要登录的字幕和受限内容的成功率。其它网页目前只读取标题与简介。',
       refresh: '刷新',
       refreshing: '刷新中…',
       loading: '正在加载视频模式设置…',
@@ -707,7 +722,7 @@ window.__ModuleLoader__.load({
       actionFailed: '操作失败',
       hostUnavailable: '视频模式设置接口未加载：请完整重启 DSH。',
       accountsTitle: '平台账号',
-      accountsDesc: '登录或导入 Cookie 后，受限视频、字幕和图文更容易读取。凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
+      accountsDesc: '仅哔哩哔哩与抖音需要登录，YouTube 无需登录。登录或导入 Cookie 后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
       bilibili: '哔哩哔哩',
       douyin: '抖音',
       configured: '已配置',
@@ -724,6 +739,7 @@ window.__ModuleLoader__.load({
       updatedAtLabel: '更新时间',
       qrTitle: '扫码登录哔哩哔哩',
       qrHint: '用哔哩哔哩手机客户端扫描二维码，并在手机上确认登录。',
+      biliBodyHint: '扫码登录后会将登录状态保存在本机；可用“测试连接”检查当前凭据是否可用。',
       qrAlt: '哔哩哔哩登录二维码',
       qrWaiting: '等待扫码…',
       qrScanned: '已扫码，请在手机上确认',
@@ -917,6 +933,13 @@ window.__ModuleLoader__.load({
       nav: 'Video mode',
       title: 'Video mode',
       subtitle: 'Defaults for video reading, accounts, cache, and desktop actions.',
+      platformsTitle: 'Supported platforms',
+      platformsDesc: 'Paste a video link, BV id, Douyin share text, or YouTube link directly.',
+      platformTagBilibili: 'Bilibili',
+      platformTagDouyin: 'Douyin · videos / image posts',
+      platformTagYoutube: 'YouTube',
+      platformTagDirect: 'Direct video / audio',
+      platformsNote: 'YouTube is resolved by the bundled yt-dlp and needs no sign-in here. Bilibili / Douyin sign-in improves success for login-required subtitles and restricted content. Other web pages currently return only title and description.',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
       loading: 'Loading video mode settings…',
@@ -928,7 +951,7 @@ window.__ModuleLoader__.load({
       actionFailed: 'Action failed',
       hostUnavailable: 'The video mode settings endpoint is not loaded. Fully restart DSH.',
       accountsTitle: 'Platform accounts',
-      accountsDesc: 'Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
+      accountsDesc: 'Only Bilibili and Douyin require sign-in; YouTube does not. Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
       bilibili: 'Bilibili',
       douyin: 'Douyin',
       configured: 'Configured',
@@ -945,6 +968,7 @@ window.__ModuleLoader__.load({
       updatedAtLabel: 'Updated',
       qrTitle: 'Sign in to Bilibili',
       qrHint: 'Scan the QR code with the Bilibili mobile app and confirm on your phone.',
+      biliBodyHint: 'Signing in stores the session locally; use “Test connection” to check whether the saved credentials still work.',
       qrAlt: 'Bilibili login QR code',
       qrWaiting: 'Waiting for scan…',
       qrScanned: 'Scanned. Confirm on your phone.',
@@ -1753,6 +1777,18 @@ window.__ModuleLoader__.load({
           }, loading ? t('refreshing') : t('refresh')))
       }
 
+      function renderPlatformSupport() {
+        return h('section', { className: 'dsh-vm-section' },
+          h(SettingsSectionHead, { title: t('platformsTitle'), description: t('platformsDesc') }),
+          h('div', { className: 'dsh-vm-platforms' },
+            h('div', { className: 'dsh-vm-platform-tags' },
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagBilibili')),
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagDouyin')),
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagYoutube')),
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagDirect'))),
+            h('p', { className: 'dsh-vm-hint' }, t('platformsNote'))))
+      }
+
       function renderBanners() {
         return [
           error !== ''
@@ -1803,41 +1839,43 @@ window.__ModuleLoader__.load({
                 : null)
             : null,
           qr !== null
-            ? h('div', { className: 'dsh-vm-qr' },
-              h('img', { className: 'dsh-vm-qr-image', src: qr.qrImage, alt: t('qrAlt') }),
-              h('p', {
-                className: `dsh-vm-qr-text${qr.status === 'expired' || qr.status === 'error' ? ' dsh-vm-qr-error' : ''}`,
-              }, qrStatus),
+            ? h('div', { className: 'dsh-vm-account-body' },
+              h('div', { className: 'dsh-vm-qr' },
+                h('img', { className: 'dsh-vm-qr-image', src: qr.qrImage, alt: t('qrAlt') }),
+                h('p', {
+                  className: `dsh-vm-qr-text${qr.status === 'expired' || qr.status === 'error' ? ' dsh-vm-qr-error' : ''}`,
+                }, qrStatus),
+                h(SettingsButton, {
+                  variant: 'secondary',
+                  small: true,
+                  disabled: busy !== '',
+                  onClick: () => void startBilibiliLogin(),
+                }, qr.status === 'expired' || qr.status === 'error' ? t('qrRegenerate') : t('qrRelogin'))),
+              h('p', { className: 'dsh-vm-hint' }, t('qrHint')))
+            : h(React.Fragment, null,
+              h('div', { className: 'dsh-vm-account-actions' },
+                h(SettingsButton, {
+                  variant: 'primary',
+                  busy: busy === 'bili-start',
+                  disabled: busy !== '',
+                  onClick: () => void startBilibiliLogin(),
+                }, account.configured ? t('qrRelogin') : t('qrLogin'))),
+              h('div', { className: 'dsh-vm-account-body' },
+                h('p', { className: 'dsh-vm-hint' }, t('biliBodyHint')))),
+          account.configured
+            ? h('div', { className: 'dsh-vm-account-actions dsh-vm-account-actions-bottom' },
               h(SettingsButton, {
-                variant: 'secondary',
-                small: true,
-                disabled: busy !== '',
-                onClick: () => void startBilibiliLogin(),
-              }, qr.status === 'expired' || qr.status === 'error' ? t('qrRegenerate') : t('qrRelogin')))
-            : null,
-          qr !== null ? h('p', { className: 'dsh-vm-hint' }, t('qrHint')) : null,
-          h('div', { className: 'dsh-vm-account-actions' },
-            h(SettingsButton, {
-              variant: 'primary',
-              busy: busy === 'bili-start',
-              disabled: busy !== '' || qr !== null,
-              onClick: () => void startBilibiliLogin(),
-            }, account.configured ? t('qrRelogin') : t('qrLogin')),
-            account.configured
-              ? h(SettingsButton, {
                 busy: busy === 'bili-test',
                 disabled: busy !== '',
                 onClick: () => void testBilibili(),
-              }, t('testConnection'))
-              : null,
-            account.configured
-              ? h(SettingsButton, {
+              }, t('testConnection')),
+              h(SettingsButton, {
                 variant: 'ghost',
                 busy: busy === 'bili-logout',
                 disabled: busy !== '',
                 onClick: () => void logoutBilibili(),
-              }, t('logout'))
-              : null))
+              }, t('logout')))
+            : null)
       }
 
       function renderDouyinCard() {
@@ -1859,16 +1897,17 @@ window.__ModuleLoader__.load({
                 : null)
             : null,
           qrActive
-            ? h('div', { className: 'dsh-vm-qr dsh-vm-browser-qr' },
-              h('p', { className: 'dsh-vm-qr-text' },
-                douyinQr.status === 'verifying' ? t('douyinQrVerifying') : douyinQr.message),
-              h(SettingsButton, {
-                variant: 'secondary',
-                small: true,
-                busy: busy === 'douyin-qr-cancel',
-                disabled: busy !== '',
-                onClick: () => void cancelDouyinQrLogin(),
-              }, t('douyinQrCancel')))
+            ? h('div', { className: 'dsh-vm-account-body' },
+              h('div', { className: 'dsh-vm-qr dsh-vm-browser-qr' },
+                h('p', { className: 'dsh-vm-qr-text' },
+                  douyinQr.status === 'verifying' ? t('douyinQrVerifying') : douyinQr.message),
+                h(SettingsButton, {
+                  variant: 'secondary',
+                  small: true,
+                  busy: busy === 'douyin-qr-cancel',
+                  disabled: busy !== '',
+                  onClick: () => void cancelDouyinQrLogin(),
+                }, t('douyinQrCancel'))))
             : h(React.Fragment, null,
               h('div', { className: 'dsh-vm-account-actions' },
                 h(SettingsButton, {
@@ -1877,42 +1916,43 @@ window.__ModuleLoader__.load({
                   disabled: busy !== '',
                   onClick: () => void startDouyinQrLogin(),
                 }, account.configured ? t('douyinQrRelogin') : t('douyinQrLogin'))),
-              h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')),
-              h('div', { className: 'dsh-vm-stack' },
-                h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-douyin-cookie' }, t('douyinCookieLabel')),
-                h('input', {
-                  id: 'dsh-vm-douyin-cookie',
-                  type: 'password',
-                  className: 'dsh-vm-input',
-                  autoComplete: 'off',
-                  spellCheck: false,
-                  placeholder: t('douyinCookiePlaceholder'),
-                  value: cookieDraft,
-                  onChange: (event) => setCookieDraft(event.target.value),
-                }),
-                h('p', { className: 'dsh-vm-hint' }, t('douyinHint')),
-                h('div', { className: 'dsh-vm-account-actions' },
-                  h(SettingsButton, {
-                    variant: 'primary',
-                    busy: busy === 'douyin-save',
-                    disabled: busy !== '' || cookieDraft.trim() === '',
-                    onClick: () => void saveDouyin(),
-                  }, account.configured ? t('douyinUpdate') : t('douyinSave')),
-                  account.configured
-                    ? h(SettingsButton, {
-                      busy: busy === 'douyin-test',
-                      disabled: busy !== '',
-                      onClick: () => void testDouyin(),
-                    }, t('testConnection'))
-                    : null,
-                  account.configured
-                    ? h(SettingsButton, {
-                      variant: 'ghost',
-                      busy: busy === 'douyin-logout',
-                      disabled: busy !== '',
-                      onClick: () => void logoutDouyin(),
-                    }, t('clearCookie'))
-                    : null))))
+              h('div', { className: 'dsh-vm-account-body' },
+                h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')),
+                h('div', { className: 'dsh-vm-stack' },
+                  h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-douyin-cookie' }, t('douyinCookieLabel')),
+                  h('input', {
+                    id: 'dsh-vm-douyin-cookie',
+                    type: 'password',
+                    className: 'dsh-vm-input',
+                    autoComplete: 'off',
+                    spellCheck: false,
+                    placeholder: t('douyinCookiePlaceholder'),
+                    value: cookieDraft,
+                    onChange: (event) => setCookieDraft(event.target.value),
+                  }),
+                  h('p', { className: 'dsh-vm-hint' }, t('douyinHint')))),
+              h('div', { className: 'dsh-vm-account-actions dsh-vm-account-actions-bottom' },
+                h(SettingsButton, {
+                  variant: 'primary',
+                  busy: busy === 'douyin-save',
+                  disabled: busy !== '' || cookieDraft.trim() === '',
+                  onClick: () => void saveDouyin(),
+                }, account.configured ? t('douyinUpdate') : t('douyinSave')),
+                account.configured
+                  ? h(SettingsButton, {
+                    busy: busy === 'douyin-test',
+                    disabled: busy !== '',
+                    onClick: () => void testDouyin(),
+                  }, t('testConnection'))
+                  : null,
+                account.configured
+                  ? h(SettingsButton, {
+                    variant: 'ghost',
+                    busy: busy === 'douyin-logout',
+                    disabled: busy !== '',
+                    onClick: () => void logoutDouyin(),
+                  }, t('clearCookie'))
+                  : null)))
       }
 
       function renderViewing() {
@@ -2338,6 +2378,7 @@ window.__ModuleLoader__.load({
         h('style', null, videoSettingsStyles()),
         renderHeader(),
         ...renderBanners(),
+        renderPlatformSupport(),
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('accountsTitle'), description: t('accountsDesc') }),
           h('div', { className: 'dsh-vm-accounts' },

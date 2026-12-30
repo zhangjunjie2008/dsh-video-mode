@@ -6,6 +6,8 @@ A DeepSeek Harness **video mode** plugin: turn a pasted video link into an agent
 
 It adds a **Video mode** to DSH's mode selector. Only agents using that mode get the `watch_video` and `video_notes` tools; standard mode does not pay the image/tool token cost.
 
+**Supported platforms**: Bilibili, Douyin (videos / image posts), **YouTube** (watch, youtu.be, Shorts, live, embed), and direct video/audio URLs. Other web pages currently return title and description only. The top of **Settings → Video mode** shows the same platform list and account notes; YouTube needs no sign-in, while Bilibili / Douyin sign-in improves success for restricted content.
+
 > This is an unofficial community plugin, not affiliated with or endorsed by DeepSeek, Bilibili, Douyin, or their affiliates.
 
 ![Cost estimate: built-in DeepSeek model and speech price presets](assets/screenshot-1.png)
@@ -21,7 +23,7 @@ Plenty of plugins summarize videos or turn them into notes. dsh-video-mode goes 
 3. **Do and verify** — ask the agent to “do it like that video”; it reads the saved plan back, drives browser, desktop and file tools step by step, and records what passed.
 4. **Keep the record** — notes, steps, timestamps and verification results stay in a local video library that survives sessions and can be exported.
 
-It focuses on **Bilibili, Douyin (including Douyin image posts), and direct video URLs**, and uses DSH's official speech-recognition service for optional narration transcripts.
+It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, and direct video URLs**, and uses DSH's official speech-recognition service for optional narration transcripts.
 
 ## Features
 
@@ -90,7 +92,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.0/dsh-video-mode-1.18.0.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.2/dsh-video-mode-1.18.2.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.

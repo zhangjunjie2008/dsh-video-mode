@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.18.2 — 2026-12-30
+
+- Settings → Video mode: the Bilibili and Douyin sign-in cards are now aligned and predictable. Cards stretch to equal height, descriptions reserve a consistent 3-line block so account metadata rows line up, and each card shares the same vertical order: header → description → account info → primary sign-in button → extra body (QR/manual cookie) → bottom actions pinned to the card footer. Bilibili's test/logout buttons and Douyin's update/test/clear buttons now sit on the same baseline; account buttons have a consistent minimum width.
+- Bilibili account card now shows a short local-credential hint under the primary sign-in button so its body matches the Douyin card's structure and the card no longer looks empty while the bottom actions stay aligned.
+- Settings → Video mode: added a **Supported platforms** card at the top listing Bilibili, Douyin (videos / image posts), YouTube, and direct video/audio, with notes that YouTube needs no sign-in and is handled by the bundled yt-dlp, and that other web pages currently return title/description only. The Platform accounts description now clarifies that only Bilibili and Douyin need login.
+- READMEs now state supported platforms near the top (including YouTube) and no longer say the focus excludes YouTube.
+- No functional or API changes; 67 tests still pass.
+
 ## 1.18.0 — 2026-12-30
 
 - **YouTube support (full platform)**: `watch_video` now recognizes YouTube watch links, `youtu.be`, `/shorts/`, `/live/`, `/embed/`, `youtube-nocookie.com`, `m.youtube.com` and `music.youtube.com`. It reads title, channel, duration, publish date, description, tags, views, likes and comment count, captions, a ≤1080p H.264 video stream and a dedicated audio stream. Probe/cost estimates, `textOnly`, `fullStudy`/`denseStudy` overview sheets, per-frame viewing, `video_notes(search)` jump links, `video_notes(evidence)` frames, `video_notes(read)` transcripts and long-video consent all work for YouTube.
