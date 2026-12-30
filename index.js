@@ -16,7 +16,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.21.0'
+} from './watch-core.js?v=1.22.0'
 import { exportNotesFile } from './notes-export.js'
 import { searchVideoLibrary } from './video-knowledge.js'
 import { downloadVideoMedia } from './video-download.js'
@@ -744,7 +744,7 @@ const NOTES_DESCRIPTION = [
 const DOWNLOAD_DESCRIPTION = [
   '仅下载视频或音频文件到用户设置的下载目录：不读取视频内容、不抽帧、不转写、不解析，也不写入视频库或知识库。',
   '使用时机：只要用户明确说“下载这个视频 / 只下载 / 帮我下载”，立即直接调用本工具，不要先调用 watch_video 或 probeOnly，也不要读取或询问标题、时长、简介、字幕、评论、画面、费用等任何内容——只调用 download_video 完成下载。只有用户只发来链接、尚未说明要解析还是下载时，才先用 watch_video({url, probeOnly:true}) 探测告知消耗，再让用户二选一：「解析视频」（消耗 token、写入视频库）或「只下载」（保存文件，不解析、不写入知识库）；用户选只下载后再调用本工具。用户要求解析/总结/整理教程时请用 watch_video，不要调用本工具。',
-  '支持 YouTube、B 站、抖音视频、直链音视频和 yt-dlp 支持的站点；抖音图文笔记与本地文件不需要/不支持本工具。默认下载最高 1080p 的 MP4 视频（含音频）；可选 360p/480p/720p/1080p/1440p/2160p/best，audioOnly=true 时仅提取音频并转为 MP3。',
+  '面向全平台通用下载：内置 yt-dlp 支持 1800+ 站点、YouTube、B 站、抖音、直链音视频与 m3u8/mpd 流；若某网站不被 yt-dlp 直接支持，工具内部会自动用无头浏览器嗅探页面真实加载的媒体流（带 Referer/Cookie 下载），全程在后端完成、不向你返回任何网页内容。抖音图文笔记与本地文件不需要/不支持本工具。默认下载最高 1080p 的 MP4 视频（含音频）；可选 360p/480p/720p/1080p/1440p/2160p/best，audioOnly=true 时仅提取音频并转为 MP3。',
   '下载完成后只向用户报告已保存的路径、文件名和大小，然后停止。不要在下载后自动调用 watch_video、video_notes、read、ffprobe 或其他工具访问下载文件的内容——必须等用户在对话里再次明确回复要求解析该文件，才能用 watch_video 打开这个本地路径（到那时才会写入视频库）。',
 ].join('')
 

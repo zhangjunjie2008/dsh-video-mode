@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.22.0 — 2026-12-30
+
+- **Universal “CocoCut-style” download inside `download_video` (zero model reading)**: beyond bundled yt-dlp (1800+ sites, YouTube, Bilibili, Douyin, direct URLs, HLS `.m3u8` / DASH `.mpd`), `download_video` now has an automatic backend fallback for sites yt-dlp cannot parse (niche platforms, JS-injected players, extensionless token media URLs). It launches a temporary headless Edge/Chrome via CDP (zero npm dependencies — uses Node's built-in `WebSocket`), observes network media requests (`Media` type, `video/*`/`audio/*`, `mpegurl`/`mpd`), and ranks real playlists/stream URLs in the backend (`media-sniffer.js`). It then downloads them with `Referer` / `User-Agent` / `Cookie` via yt-dlp, FFmpeg HLS muxing (for extensionless m3u8 URLs), or direct HTTP stream remuxing. The model still only calls `download_video` and only receives path/name/size — no page text, titles or frames ever reach the model. Temporary browser profiles and processes are always cleaned up; `DSH_VIDEO_MODE_BROWSER` overrides browser path.
+- **`mpd`** added to direct video extensions so DASH links are typed as video directly.
+- **Tests**: 84 unit tests passing; 5/5 live browser-sniffing E2E checks passing (dynamic extensionless MP4 page rejected by yt-dlp then downloaded via sniffer with video+audio verified, extensionless m3u8 `fetch()` page sniffed & downloaded into an 8s playable MP4, empty-page clear Chinese error with zero profile leftovers, YouTube fast-path regression). Also verified no model-level reading and zero library writes.
+
 ## 1.21.0 — 2026-12-30
 
 - **Pure download (“下载这个视频 / 只下载 / 帮我下载”) — zero reading**: saying to download explicitly now skips `watch_video` (not even `probeOnly`) and reads no title, duration, description, captions, comments, frames or fees — the agent directly calls `download_video({url})` and afterwards only reports the saved path, file name and size, stopping until you explicitly ask to parse. Only a bare link with no stated intent triggers a `probeOnly` + choice between parse and download. Updated persona rules 1, 12 and 14, both tool descriptions, download result guidance and both READMEs.

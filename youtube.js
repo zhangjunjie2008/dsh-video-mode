@@ -1470,6 +1470,9 @@ export async function downloadMediaWithYtDlp(
     platform,
     cookieHeader,
     proxy,
+    referer,
+    userAgent,
+    extraCookieHeader,
     ffmpegPath = 'ffmpeg',
     signal,
     timeoutMs = 30 * 60 * 1000,
@@ -1541,11 +1544,16 @@ export async function downloadMediaWithYtDlp(
       '3',
       '--fragment-retries',
       '3',
-      ...(localTarget || domesticDirect
+      ...(proxy === '' || localTarget || domesticDirect
         ? ['--proxy', '']
         : typeof activeProxy === 'string' && activeProxy !== ''
           ? ['--proxy', activeProxy]
           : []),
+      ...(typeof referer === 'string' && referer !== '' ? ['--referer', referer] : []),
+      ...(typeof userAgent === 'string' && userAgent !== '' ? ['--user-agent', userAgent] : []),
+      ...(cookieFile === undefined && typeof extraCookieHeader === 'string' && extraCookieHeader.trim() !== ''
+        ? ['--add-headers', 'Cookie: ' + extraCookieHeader.replace(/[\r\n]+/gu, '').trim()]
+        : []),
       ...(cookieFile === undefined ? [] : ['--cookies', cookieFile]),
       ...(ffmpegLocation === undefined ? [] : ['--ffmpeg-location', ffmpegLocation]),
       '--',

@@ -58,7 +58,7 @@ const FRAME_CACHE_TAG = 'w1600q2'
 const MAX_DESCRIPTION = 1600
 const MAX_COMMENT = 220
 const MAX_NOTE_IMAGES = 20
-const DIRECT_VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'flv', 'm3u8', 'ts', 'wmv', 'mpg', 'mpeg', '3gp'])
+const DIRECT_VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'flv', 'm3u8', 'mpd', 'ts', 'wmv', 'mpg', 'mpeg', '3gp'])
 const DIRECT_AUDIO_EXTENSIONS = new Set(['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus', 'wma', 'aiff', 'aif', 'm4b', 'amr', 'ac3'])
 const IMAGE_MEDIA_TYPES = {
   jpg: 'image/jpeg',
