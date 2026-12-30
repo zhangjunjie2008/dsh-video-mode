@@ -1,6 +1,6 @@
 {
   "name": "dsh-video-mode",
-  "version": "1.20.3",
+  "version": "1.20.4",
   "type": "module",
   "description": "Video mode for DSH: watch whole Bilibili, Douyin and YouTube videos, store verifiable tutorial plans, and help carry them out with available tools.",
   "license": "MIT",
@@ -48,6 +48,7 @@
     "desktop.js",
     "douyin-login.js",
     "library-dir.js",
+    "dir-browser.js",
     "pricing.js",
     "notes-export.js",
     "client.js",

@@ -31,9 +31,10 @@ window.__ModuleLoader__.load({
       ['douyinTest', []],
       ['douyinLogout', []],
       ['diagnoseLink', [['url', 'string']]],
-      ['clearCache', [['scope', 'string']]],
-      ['exportNotes', []],
-      ['desktopTest', []],
+  ['clearCache', [['scope', 'string']]],
+  ['exportNotes', []],
+  ['listDirectory', [['path', 'string']]],
+  ['desktopTest', []],
       ['setAsrProvider', [['providerId', 'string']]],
     ]
     const URL_CANDIDATE = /https?:\/\/[^\s<>"'`，。！？、；：）】》」』】]+/giu
@@ -493,6 +494,26 @@ window.__ModuleLoader__.load({
         .dsh-vm-folder-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}
         .dsh-vm-folder-btn:disabled{cursor:default;opacity:.5;}
         .dsh-vm-folder-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px;}
+        .dsh-vm-dir-overlay{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:24px;}
+        .dsh-vm-dir-modal{width:min(580px,96vw);max-height:86vh;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.28);overflow:hidden;}
+        .dsh-vm-dir-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:14px;font-weight:600;}
+        .dsh-vm-dir-close{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:20px;line-height:1;cursor:pointer;}
+        .dsh-vm-dir-close:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}
+        .dsh-vm-dir-toolbar{display:flex;align-items:center;gap:8px;padding:12px 16px 0;}
+        .dsh-vm-dir-toolbar .dsh-vm-dir-path{flex:1;min-width:0;}
+        .dsh-vm-dir-roots{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px 0;}
+        .dsh-vm-dir-root{padding:2px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer;}
+        .dsh-vm-dir-root:hover:not(:disabled),.dsh-vm-dir-root.active{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover);}
+        .dsh-vm-dir-current{padding:8px 16px 0;font-size:12px;color:var(--dsw-alias-label-secondary);word-break:break-all;}
+        .dsh-vm-dir-notice{padding:6px 16px 0;font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.5;}
+        .dsh-vm-dir-error{padding:6px 16px 0;font-size:12px;color:var(--dsw-alias-state-error,var(--dsw-alias-label-primary));line-height:1.5;}
+        .dsh-vm-dir-list{margin:10px 16px 0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;max-height:290px;min-height:120px;overflow-y:auto;background:var(--dsw-alias-bg-layer-2);}
+        .dsh-vm-dir-item{display:flex;width:100%;align-items:center;gap:8px;padding:8px 12px;border:0;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;text-align:left;cursor:pointer;}
+        .dsh-vm-dir-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);}
+        .dsh-vm-dir-item:disabled{opacity:.6;cursor:default;}
+        .dsh-vm-dir-empty{padding:24px 12px;text-align:center;font-size:12px;color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-dir-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px;}
+        .dsh-vm-dir-foot-right{display:flex;align-items:center;gap:8px;}
         .dsh-vm-price{display:inline-flex;align-items:center;gap:6px;}
         .dsh-vm-price-input{width:104px;min-height:30px;padding:4px 8px;text-align:right;}
         .dsh-vm-price-unit{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;}
@@ -609,6 +630,179 @@ window.__ModuleLoader__.load({
         strokeWidth: 1.3,
         strokeLinejoin: 'round',
       }))
+    }
+
+    /**
+     * In-app directory browser dialog. Opens at the currently selected directory,
+     * lets the user browse into subfolders / parent / drives and pick a folder,
+     * and also offers opening that folder in the OS file manager.
+     */
+    function DirectoryPickerDialog({
+      kind, api, t, initialPath, onSelect, onClose, onFallbackPicker, onOpenInFileManager,
+    }) {
+      const [listing, setListing] = useState(null)
+      const [busy, setBusy] = useState(true)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [pathDraft, setPathDraft] = useState(initialPath || '')
+      const aliveRef = useRef(true)
+      const closeRef = useRef(onClose)
+      closeRef.current = onClose
+
+      useEffect(() => {
+        aliveRef.current = true
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            closeRef.current()
+          }
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          aliveRef.current = false
+          window.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [])
+
+      async function goTo(target, isInitial = false) {
+        if (busy && !isInitial) return
+        setBusy(true)
+        setError('')
+        try {
+          const result = await api.listDirectory(target || '')
+          if (!aliveRef.current) return
+          if (result === null || result === undefined || result.ok === false || typeof result.path !== 'string') {
+            throw new Error(result?.message ?? t('folderPickerFailed'))
+          }
+          setListing(result)
+          setPathDraft(result.path)
+          setNotice(result.missing ? t('dirBrowserMissing') : '')
+        } catch (problem) {
+          if (!aliveRef.current) return
+          if (isInitial) {
+            // Host has not been restarted into a version with listDirectory yet.
+            onFallbackPicker()
+            return
+          }
+          setError(safeErrorText(problem) || t('folderPickerFailed'))
+        } finally {
+          if (aliveRef.current) setBusy(false)
+        }
+      }
+
+      useEffect(() => {
+        void goTo(initialPath, true)
+      }, [])
+
+      const currentPath = typeof listing?.path === 'string' ? listing.path : ''
+      const folders = Array.isArray(listing?.directories) ? listing.directories : []
+      const roots = Array.isArray(listing?.roots) ? listing.roots : []
+      const parent = typeof listing?.parent === 'string' ? listing.parent : ''
+      const home = typeof listing?.home === 'string' ? listing.home : ''
+      const title = kind === 'download' ? t('dirBrowserTitleDownload') : t('dirBrowserTitleLibrary')
+
+      return h('div', {
+        className: 'dsh-vm-dir-overlay',
+        role: 'presentation',
+        onMouseDown: (event) => {
+          if (event.target === event.currentTarget) onClose()
+        },
+      },
+      h('div', {
+        className: 'dsh-vm-dir-modal',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': title,
+      },
+      h('div', { className: 'dsh-vm-dir-head' },
+        h('span', null, title),
+        h('button', {
+          type: 'button',
+          className: 'dsh-vm-dir-close',
+          title: t('dirBrowserClose'),
+          'aria-label': t('dirBrowserClose'),
+          onClick: onClose,
+        }, '×')),
+      h('div', { className: 'dsh-vm-dir-toolbar' },
+        h(SettingsButton, {
+          variant: 'secondary', small: true,
+          disabled: busy || parent === '',
+          onClick: () => void goTo(parent),
+        }, t('dirBrowserUp')),
+        h(SettingsButton, {
+          variant: 'secondary', small: true,
+          disabled: busy || home === '',
+          onClick: () => void goTo(home),
+        }, t('dirBrowserHome')),
+        h('input', {
+          type: 'text',
+          className: 'dsh-vm-input dsh-vm-dir-path',
+          spellCheck: false,
+          placeholder: t('dirBrowserPathPlaceholder'),
+          'aria-label': t('dirBrowserPathPlaceholder'),
+          value: pathDraft,
+          onChange: (event) => setPathDraft(event.target.value),
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' && pathDraft.trim() !== '') {
+              event.preventDefault()
+              void goTo(pathDraft.trim())
+            }
+          },
+        }),
+        h(SettingsButton, {
+          variant: 'secondary', small: true,
+          disabled: busy || pathDraft.trim() === '',
+          onClick: () => void goTo(pathDraft.trim()),
+        }, t('dirBrowserGo'))),
+      roots.length > 0
+        ? h('div', { className: 'dsh-vm-dir-roots' },
+          roots.map((root) => h('button', {
+            key: root,
+            type: 'button',
+            className: `dsh-vm-dir-root${currentPath.startsWith(root.replace(/[\\/]+$/u, '')) ? ' active' : ''}`,
+            disabled: busy,
+            onClick: () => void goTo(root),
+          }, root)))
+        : null,
+      h('div', { className: 'dsh-vm-dir-current' }, `${t('dirBrowserCurrentLabel')}${currentPath || pathDraft}`),
+      notice !== '' ? h('div', { className: 'dsh-vm-dir-notice' }, notice) : null,
+      error !== '' ? h('div', { className: 'dsh-vm-dir-error' }, error) : null,
+      h('div', { className: 'dsh-vm-dir-list', role: 'listbox', 'aria-label': t('dirBrowserFoldersLabel') },
+        busy && listing === null
+          ? h('div', { className: 'dsh-vm-dir-empty' }, t('dirBrowserLoading'))
+          : folders.length === 0
+            ? h('div', { className: 'dsh-vm-dir-empty' }, t('dirBrowserEmpty'))
+            : folders.map((folder) => h('button', {
+              key: folder.path,
+              type: 'button',
+              className: 'dsh-vm-dir-item',
+              disabled: busy,
+              title: folder.path,
+              onClick: () => void goTo(folder.path),
+            }, h(FolderGlyph, { size: 14 }), h('span', null, folder.name)))),
+      listing?.truncated ? h('div', { className: 'dsh-vm-dir-current' }, t('dirBrowserTruncated')) : null,
+      h('div', { className: 'dsh-vm-dir-foot' },
+        h(SettingsButton, {
+          variant: 'secondary',
+          disabled: currentPath === '',
+          onClick: () => void (async () => {
+            setError('')
+            try {
+              if (typeof onOpenInFileManager !== 'function') throw new Error('unavailable')
+              await onOpenInFileManager(currentPath)
+            } catch {
+              setError(t('openFolderFailed'))
+            }
+          })(),
+        }, t('dirBrowserOpenExplorer')),
+        h('div', { className: 'dsh-vm-dir-foot-right' },
+          h(SettingsButton, { variant: 'secondary', onClick: onClose }, t('dirBrowserCancel')),
+          h(SettingsButton, {
+            variant: 'primary',
+            disabled: busy || currentPath === '',
+            onClick: () => onSelect(currentPath),
+          }, t('dirBrowserChooseThis'))))))
     }
 
 
@@ -868,7 +1062,7 @@ window.__ModuleLoader__.load({
       libraryDesc: '抽到的帧、图文图片、转写和笔记都保存在本地；可自定义视频库目录，清空缓存不会删除笔记。',
       libraryPath: '视频库路径',
       libraryPathPlaceholder: '例如 D:\\DSH\\video-library',
-      libraryPathHint: '支持换盘或任意绝对目录，可点右侧文件夹图标选择（与新建工作区使用相同的系统文件夹选择器）。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留，确认无误后可手动删除。',
+      libraryPathHint: '点右侧文件夹图标会打开目录选择窗口并定位到当前选择的目录，可继续浏览选择其它目录（也可在窗口里在文件管理器中打开）。“仅切换目录”不会移动旧数据；“迁移并切换”会复制现有内容到新目录，旧目录仍保留。',
       librarySavePath: '仅切换目录',
       libraryMigrate: '迁移并切换',
       libraryPathSaved: '视频库目录已更新',
@@ -898,12 +1092,28 @@ window.__ModuleLoader__.load({
       downloadDesc: '「只下载」模式会把视频/音频保存到这里的下载目录；不读取内容、不抽帧、不转写，也不会写入视频库或知识库。只有你在对话里之后明确要求解析时，才会访问下载文件的内容。',
       downloadPath: '下载保存目录',
       downloadPathPlaceholder: '例如 D:\\Videos\\dsh-video-mode',
-      downloadPathHint: '点右侧文件夹图标会直接跳到当前下载目录（在系统文件管理器中打开当前目录，只打开文件夹、不读取内容）；更换目录请手动填写绝对路径后点保存，目录不存在时会自动创建。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
+      downloadPathHint: '点右侧文件夹图标会打开目录选择窗口，直接定位在当前选择的目录（为空则定位在当前下载目录），可在窗口里继续选择目录或在文件管理器中打开；选定填入后点「保存下载目录」生效。YouTube / B 站 / 抖音下载使用内置 yt-dlp；视频下载需要本机 FFmpeg（合并音视频或提取 MP3）。',
       downloadPathSave: '保存下载目录',
       downloadPathSaved: '下载目录已更新',
       downloadPathSame: '已经是当前的下载目录',
       downloadCurrentDir: '当前下载目录',
-      chooseFolder: '选择文件夹…',
+      chooseFolder: '打开当前目录并选择文件夹',
+      dirBrowserTitleDownload: '选择下载目录',
+      dirBrowserTitleLibrary: '选择视频库目录',
+      dirBrowserClose: '关闭',
+      dirBrowserUp: '上一级',
+      dirBrowserHome: '主目录',
+      dirBrowserGo: '转到',
+      dirBrowserPathPlaceholder: '输入目录绝对路径后按回车跳转',
+      dirBrowserCurrentLabel: '当前所在目录：',
+      dirBrowserFoldersLabel: '子文件夹列表（点击进入）',
+      dirBrowserLoading: '正在读取目录…',
+      dirBrowserEmpty: '这个文件夹下面没有子文件夹，可直接点下方「选择此目录」。',
+      dirBrowserTruncated: '子文件夹较多，仅显示前 500 个。',
+      dirBrowserMissing: '原目录还不存在，已先定位到最近的已有上级目录。',
+      dirBrowserOpenExplorer: '在文件管理器中打开',
+      dirBrowserCancel: '取消',
+      dirBrowserChooseThis: '选择此目录',
       folderPickerFailed: '无法打开文件夹选择器（当前会话可能不支持或处于远程模式），请手动填写绝对路径。',
       openCurrentFolder: '打开当前目录',
       openFolderFailed: '无法打开当前目录（当前会话可能不是本机桌面环境，或没有桌面打开权限）。',
@@ -1112,7 +1322,7 @@ window.__ModuleLoader__.load({
       libraryDesc: 'Extracted frames, image post pictures, transcripts, and notes are stored locally. You can choose a custom library directory; clearing the cache keeps your notes.',
       libraryPath: 'Video library path',
       libraryPathPlaceholder: 'For example D:\\DSH\\video-library',
-      libraryPathHint: 'Any absolute directory or drive is supported; use the folder icon on the right to pick one with the same system folder chooser as New workspace. “Switch directory” leaves old data where it is. “Migrate and switch” copies the current data to the new directory and keeps the old directory for your review.',
+      libraryPathHint: 'Click the folder icon on the right to open the directory browser at the currently selected folder, then browse and choose another folder (or open it in the file manager). “Switch directory” leaves old data where it is; “Migrate and switch” copies it and keeps the old folder.',
       librarySavePath: 'Switch directory',
       libraryMigrate: 'Migrate and switch',
       libraryPathSaved: 'Video library directory updated',
@@ -1142,12 +1352,28 @@ window.__ModuleLoader__.load({
       downloadDesc: '“Download only” saves videos/audio to this download directory without reading content, extracting frames, transcribing, or writing to the video library / knowledge base. Downloaded files are accessed only after you explicitly ask in the conversation to parse them.',
       downloadPath: 'Download directory',
       downloadPathPlaceholder: 'For example D:\\Videos\\dsh-video-mode',
-      downloadPathHint: 'Click the folder icon on the right to jump straight to the current download directory (opens the folder in the system file manager and reads no media content); to change it, type an absolute path and press Save. The folder is created automatically if missing. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg (for merging or MP3 extraction).',
+      downloadPathHint: 'Click the folder icon on the right to open the directory browser at the currently selected folder (or the current download directory when empty); choose another folder or open it in the file manager inside the dialog, then click Save download directory. YouTube / Bilibili / Douyin downloads use the bundled yt-dlp; video downloads need local FFmpeg.',
       downloadPathSave: 'Save download directory',
       downloadPathSaved: 'Download directory updated',
       downloadPathSame: 'That is already the current download directory',
       downloadCurrentDir: 'Current download directory',
-      chooseFolder: 'Choose folder…',
+      chooseFolder: 'Open current directory and choose a folder',
+      dirBrowserTitleDownload: 'Choose download folder',
+      dirBrowserTitleLibrary: 'Choose video library folder',
+      dirBrowserClose: 'Close',
+      dirBrowserUp: 'Up',
+      dirBrowserHome: 'Home',
+      dirBrowserGo: 'Go',
+      dirBrowserPathPlaceholder: 'Type an absolute folder path and press Enter',
+      dirBrowserCurrentLabel: 'Current folder: ',
+      dirBrowserFoldersLabel: 'Subfolders (click to enter)',
+      dirBrowserLoading: 'Loading folders…',
+      dirBrowserEmpty: 'No subfolders here. Click “Select this folder” below to use it.',
+      dirBrowserTruncated: 'Many subfolders here; showing the first 500.',
+      dirBrowserMissing: 'The target folder does not exist yet; showing its nearest existing parent folder.',
+      dirBrowserOpenExplorer: 'Open in file manager',
+      dirBrowserCancel: 'Cancel',
+      dirBrowserChooseThis: 'Select this folder',
       folderPickerFailed: 'Could not open the folder chooser (this session may not support it or may be remote); please type the absolute path manually.',
       openCurrentFolder: 'Open current directory',
       openFolderFailed: 'Could not open the current directory (this session may not be a local desktop or may lack desktop-open permission).',
@@ -1264,7 +1490,7 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false)
       const [busy, setBusy] = useState('')
       const [picking, setPicking] = useState('')
-      const [opening, setOpening] = useState('')
+      const [dirBrowser, setDirBrowser] = useState('')
       const [error, setError] = useState('')
       const [warning, setWarning] = useState('')
       const [notice, setNotice] = useState('')
@@ -1812,33 +2038,25 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function openCurrentDownloadDirectory() {
-        if (busy !== '' || saving || picking !== '' || opening !== '') return
-        const saved = snapshot?.settings?.downloadDir
-        const path = typeof saved === 'string' && saved.trim() !== ''
-          ? saved.trim()
-          : downloadDirDraft.trim()
-        if (path === '') {
-          setWarning(t('openFolderFailed'))
-          return
-        }
+      function openDirectoryDialog(kind) {
+        if (busy !== '' || saving || picking !== '') return
         setError('')
         setWarning('')
         setExportResult('')
-        setOpening('download')
-        try {
-          if (typeof openDirectory !== 'function') throw new Error('opener unavailable')
-          try {
-            await api.updateSettings({ downloadDir: path })
-          } catch {
-            /* if persisting is unavailable, still try to open the folder directly */
-          }
-          await openDirectory(path)
-        } catch {
-          if (aliveRef.current) setWarning(t('openFolderFailed'))
-        } finally {
-          if (aliveRef.current) setOpening('')
+        setDirBrowser(kind)
+      }
+
+      function initialDirectoryFor(kind) {
+        if (kind === 'download') {
+          const draft = downloadDirDraft.trim()
+          if (draft !== '') return draft
+          const saved = snapshot?.settings?.downloadDir
+          return typeof saved === 'string' ? saved : ''
         }
+        const draft = libraryDirDraft.trim()
+        if (draft !== '') return draft
+        const saved = snapshot?.library?.dir
+        return typeof saved === 'string' ? saved : ''
       }
 
       async function changeDownloadDirectory() {
@@ -2303,7 +2521,7 @@ window.__ModuleLoader__.load({
                 spellCheck: false,
                 placeholder: t('libraryPathPlaceholder'),
                 value: libraryDirDraft,
-                disabled: busy !== '' || saving || picking !== '' || opening !== '',
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '',
                 onChange: (event) => {
                   libraryDirDirtyRef.current = true
                   setLibraryDirDraft(event.target.value)
@@ -2314,21 +2532,21 @@ window.__ModuleLoader__.load({
                 className: 'dsh-vm-folder-btn',
                 title: t('chooseFolder'),
                 'aria-label': t('chooseFolder'),
-                disabled: busy !== '' || saving || picking !== '' || opening !== '',
-                onClick: () => void browseDirectory('library'),
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '',
+                onClick: () => openDirectoryDialog('library'),
               }, h(FolderGlyph, { size: 16 }))),
             h('p', { className: 'dsh-vm-hint' }, t('libraryPathHint')),
             h('div', { className: 'dsh-vm-account-actions' },
               h(SettingsButton, {
                 variant: 'primary',
                 busy: busy === 'library-migrate',
-                disabled: busy !== '' || saving || picking !== '' || opening !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
                 onClick: () => void changeLibraryDirectory(true),
               }, t('libraryMigrate')),
               h(SettingsButton, {
                 variant: 'secondary',
                 busy: busy === 'library-save',
-                disabled: busy !== '' || saving || picking !== '' || opening !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '' || libraryDirDraft.trim() === '' || libraryDirDraft.trim() === library.dir,
                 onClick: () => void changeLibraryDirectory(false),
               }, t('librarySavePath')))),
           h(SettingsInfoRow, { label: t('libraryCount') },
@@ -2400,7 +2618,7 @@ window.__ModuleLoader__.load({
                 spellCheck: false,
                 placeholder: t('downloadPathPlaceholder'),
                 value: downloadDirDraft,
-                disabled: busy !== '' || saving || picking !== '' || opening !== '',
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '',
                 onChange: (event) => {
                   downloadDirDirtyRef.current = true
                   setDownloadDirDraft(event.target.value)
@@ -2409,17 +2627,17 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'dsh-vm-folder-btn',
-                title: t('openCurrentFolder'),
-                'aria-label': t('openCurrentFolder'),
-                disabled: busy !== '' || saving || picking !== '' || opening !== '',
-                onClick: () => void openCurrentDownloadDirectory(),
+                title: t('chooseFolder'),
+                'aria-label': t('chooseFolder'),
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '',
+                onClick: () => openDirectoryDialog('download'),
               }, h(FolderGlyph, { size: 16 }))),
             h('p', { className: 'dsh-vm-hint' }, t('downloadPathHint')),
             h('div', { className: 'dsh-vm-account-actions' },
               h(SettingsButton, {
                 variant: 'primary',
                 busy: busy === 'download-save',
-                disabled: busy !== '' || saving || picking !== '' || opening !== '' || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
+                disabled: busy !== '' || saving || picking !== '' || dirBrowser !== '' || downloadDirDraft.trim() === '' || downloadDirDraft.trim() === current,
                 onClick: () => void changeDownloadDirectory(),
               }, t('downloadPathSave'))),
             current !== '' ? h('p', { className: 'dsh-vm-hint' }, `${t('downloadCurrentDir')}：${current}`) : null))
@@ -2597,7 +2815,33 @@ window.__ModuleLoader__.load({
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('desktopTitle'), description: t('desktopDesc') }),
           renderDesktop(),
-          renderDiagnostics()))
+          renderDiagnostics()),
+        dirBrowser !== '' ? h(DirectoryPickerDialog, {
+          key: dirBrowser,
+          kind: dirBrowser,
+          api,
+          t,
+          initialPath: initialDirectoryFor(dirBrowser),
+          onSelect: (picked) => {
+            if (typeof picked === 'string' && picked.trim() !== '') {
+              if (dirBrowser === 'download') {
+                downloadDirDirtyRef.current = true
+                setDownloadDirDraft(picked.trim())
+              } else {
+                libraryDirDirtyRef.current = true
+                setLibraryDirDraft(picked.trim())
+              }
+            }
+            setDirBrowser('')
+          },
+          onClose: () => setDirBrowser(''),
+          onFallbackPicker: () => {
+            const kind = dirBrowser
+            setDirBrowser('')
+            void browseDirectory(kind)
+          },
+          onOpenInFileManager: (path) => (typeof openDirectory === 'function' ? openDirectory(path) : Promise.reject(new Error('unavailable'))),
+        }) : null)
     }
 
     /** The user's parse-level choice, mirrored from settings-store.js for the browser. */

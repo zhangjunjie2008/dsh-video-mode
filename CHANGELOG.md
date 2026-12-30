@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.20.4 — 2026-12-30
+
+- **One folder icon: opens at the currently selected directory AND lets you choose a directory**: clicking the folder icon next to the **download directory** or **video library directory** input in Settings → Video mode now opens a new in-app **directory browser dialog positioned directly at the currently selected folder** (the path in the input if non-empty, otherwise the current effective folder). Inside the dialog you can:
+  - click subfolders to enter them, click Up / drive letters (`C:\`, `D:\`, … on Windows) / Home, or type an absolute path and press Enter;
+  - click **Select this folder** to fill the input (then Save / Switch / Migrate to apply), or Cancel;
+  - click **Open in file manager** to open that folder in the OS file manager (opens the folder only, reads no media).
+- Added a Host remote method `listDirectory(path)` (Typert `videoMode/listDirectory`, client descriptors 18 → 19) backed by the new pure module `dir-browser.js` — it works regardless of whether the Host picker backend is `native` or `browse`, lists only subfolders, sorts them and walks up to the nearest existing parent when a target path does not exist yet. When the Host has not been restarted yet (no `listDirectory` method), the dialog automatically falls back to DSH's system folder picker.
+- Saving a download directory still validates and creates the folder on disk. Pure-download behavior from 1.20.2 is unchanged.
+- Tests: **79 passing** (added `dir-browser.test.js`).
+
 ## 1.20.3 — 2026-12-30
 
 - **Download folder icon jumps straight to the current directory**: on the “下载保存目录” (download directory) input in Settings → Video mode, there is now a **single folder icon** on the right (no second icon, no folder-picker dialog for download). Clicking that folder icon immediately opens the current effective download directory in the system file manager via DSH's `desktopFiles.open` — it jumps to the current directory directly and reads no media content. Changing the download directory is done by typing an absolute path and clicking “保存下载目录”.

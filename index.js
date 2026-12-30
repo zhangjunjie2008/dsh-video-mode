@@ -16,7 +16,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.20.3'
+} from './watch-core.js?v=1.20.4'
 import { exportNotesFile } from './notes-export.js'
 import { searchVideoLibrary } from './video-knowledge.js'
 import { downloadVideoMedia } from './video-download.js'
@@ -1262,7 +1262,7 @@ export function apply(ctx, config = {}) {
             `下载目录：${value.directory}\n` +
             '没有读取或解析视频/音频内容，没有抽帧、转写，也没有写入视频库或知识库。\n' +
             '请只向用户报告已保存的路径、文件名和大小；除非用户在对话里明确回复要求解析，否则不要调用 watch_video、video_notes、read、ffprobe 或其他工具访问这个下载文件的内容。' +
-            '也可以告诉用户：在「设置 → 视频模式 → 下载设置」点下载保存目录输入框右侧的文件夹图标即可直接打开当前目录（在系统文件管理器中打开）。',
+            '也可以告诉用户：在「设置 → 视频模式 → 下载设置」点下载目录右侧的文件夹图标，会在当前选择的目录位置打开目录选择窗口，可以继续选择其它目录，也能在窗口里直接在文件管理器中打开当前目录。',
         },
       ],
       presentationMeta: (_args, value) => ({ path: value.path, fileName: value.fileName }),

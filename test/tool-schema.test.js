@@ -95,5 +95,5 @@ test('video_notes bounds inline plans and exposes incremental appends', () => {
   assert.ok(download.output.schema.properties.directory)
   assert.match(download.output.render({}, { ok: true, path: '/tmp/a.mp4', fileName: 'a.mp4', bytes: 1048576, directory: '/tmp', audioOnly: false })[0].text, /仅下载，未解析/u)
   assert.match(download.output.render({}, { ok: true, path: '/tmp/a.mp4', fileName: 'a.mp4', bytes: 1048576, directory: '/tmp', audioOnly: false })[0].text, /明确回复要求解析/u)
-  assert.match(download.output.render({}, { ok: true, path: '/tmp/a.mp4', fileName: 'a.mp4', bytes: 1048576, directory: '/tmp', audioOnly: false })[0].text, /打开当前目录/u)
+  assert.match(download.output.render({}, { ok: true, path: '/tmp/a.mp4', fileName: 'a.mp4', bytes: 1048576, directory: '/tmp', audioOnly: false })[0].text, /打开当前目录|当前选择的目录/u)
 })

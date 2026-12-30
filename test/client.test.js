@@ -42,8 +42,9 @@ globalThis.Element = FakeElement
 test('the client module uses the public package identity', () => {
   assert.equal(globalThis.__videoModeDefinition.id, 'dsh-video-mode')
   const descriptors = plugin.__test.remoteDescriptors()
-  assert.equal(descriptors.length, 18)
+  assert.equal(descriptors.length, 19)
   assert.ok(descriptors.every((item) => item.id.startsWith('dsh-video-mode#videoMode/')))
+  assert.ok(descriptors.some((item) => item.method === 'listDirectory'))
   assert.ok(plugin.inject.includes('uiWorkspace'))
 })
 
