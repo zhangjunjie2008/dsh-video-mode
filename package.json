@@ -1,8 +1,8 @@
 {
   "name": "dsh-video-mode",
-  "version": "1.17.2",
+  "version": "1.18.0",
   "type": "module",
-  "description": "Video mode for DSH: watch whole Bilibili and Douyin videos, store verifiable tutorial plans, and help carry them out with available tools.",
+  "description": "Video mode for DSH: watch whole Bilibili, Douyin and YouTube videos, store verifiable tutorial plans, and help carry them out with available tools.",
   "license": "MIT",
   "author": "zhangjunjie2008",
   "repository": {
@@ -21,6 +21,7 @@
     "tutorials",
     "bilibili",
     "douyin",
+    "youtube",
     "agent"
   ],
   "engines": {
@@ -53,10 +54,12 @@
     "settings-store.js",
     "typert.host.js",
     "watch-core.js",
+    "youtube.js",
     "cost-estimate.js",
     "contact-sheet.js",
     "video-knowledge.js",
     "vendor/qrcode.mjs",
+    "vendor/yt-dlp",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

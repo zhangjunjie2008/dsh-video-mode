@@ -2,6 +2,23 @@
 
 This package bundles the following third-party source code.
 
+## yt-dlp 2026.12.12
+
+`vendor/yt-dlp/yt-dlp.exe` (Windows standalone executable) and
+`vendor/yt-dlp/yt-dlp` (cross-platform Python zipapp) are the yt-dlp release
+for YouTube metadata, format and caption extraction. yt-dlp is distributed
+under the Unlicense (public domain dedication); the license text is bundled at
+`vendor/yt-dlp/LICENSE`.
+
+- Project: https://github.com/yt-dlp/yt-dlp
+- Release: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12
+- SHA256 (Windows executable): `4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6`
+- SHA256 (cross-platform zipapp): `64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf`
+
+yt-dlp is a third-party program and is not affiliated with or endorsed by
+this plugin's author. You can replace it with your own copy via the
+`DSH_VIDEO_MODE_YTDLP` / `YT_DLP_PATH` environment variables.
+
 ## QR Code Generator for JavaScript
 
 `vendor/qrcode.mjs` is distributed under the MIT License.

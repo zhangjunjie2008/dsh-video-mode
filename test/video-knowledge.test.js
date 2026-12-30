@@ -156,6 +156,11 @@ test('timestamp jump links preserve Bilibili part params and use fragments elsew
     'https://www.bilibili.com/video/BV1test?p=2&t=65',
   )
   assert.equal(videoJumpUrl('https://www.douyin.com/video/123', 8), 'https://www.douyin.com/video/123?t=8')
+  assert.equal(
+    videoJumpUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 85),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=85',
+  )
+  assert.equal(videoJumpUrl('https://youtu.be/dQw4w9WgXcQ', 85), 'https://youtu.be/dQw4w9WgXcQ?t=85')
   assert.equal(videoJumpUrl('https://example.test/a.mp4', 12), 'https://example.test/a.mp4#t=12')
   assert.equal(videoJumpUrl('https://example.test/a.mp4', 0), 'https://example.test/a.mp4')
   assert.equal(videoJumpUrl('not a url', 5), 'not a url')

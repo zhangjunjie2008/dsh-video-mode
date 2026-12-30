@@ -27,8 +27,8 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), and direct vide
 
 ### Watch videos
 
-- Bilibili and Douyin videos, Douyin image posts, and direct video/audio URLs. YouTube and other sites currently have only the generic page-metadata fallback.
-- Reads titles, authors, durations, descriptions, stats, hot comments, subtitles, and danmaku when the platform makes them available.
+- Bilibili and Douyin videos, Douyin image posts, **YouTube videos** (watch, youtu.be, Shorts, live, embed) and direct video/audio URLs. Other sites keep the generic page-metadata fallback.
+- Reads titles, authors, durations, descriptions, stats, hot comments, subtitles, and danmaku when the platform makes them available. For YouTube it reads title, channel, duration, publish date, description, tags, views/likes/comments count and captions (no hot comments or danmaku).
 - Samples real frames in chronological order for vision-capable models, at up to 1600px wide. Standard and Dense passes now return **overview contact sheets** by default: every 6 frames are tiled into one 2×3 sheet (about 800px cells, row-major, order in `sheets[].labels`). Covers the whole timeline at roughly 1/6 of the image tokens; pass `contactSheet:false` to return individual high-resolution frames.
 - Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips; about 15–20 overview sheets).
 - **Text first**: `watch_video({url, textOnly:true, transcribe:true})` reads subtitles and the narration transcript without extracting or viewing frames, for a cheap first pass that builds a timeline. The result carries `textOnly` and is never treated as having watched the video; use on-demand evidence for visuals.
@@ -38,6 +38,16 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), and direct vide
 - The **Parse level** menu at the bottom left of the composer (Video mode only): **Auto** probes first and parses on demand; **Standard** covers the whole video in one call (roughly 90–120 frames, overview sheets by default); **Dense** parses in high-density segments, about 300 frames at most 20 per call, overview sheets by default, continuing until the whole video is covered; **Efficient** uses the fewest tokens — low-resolution (640px) candidate frames deduplicated by visual change, keeping only genuinely different frames (up to ~40, or ~16 anchors when subtitles or explicitly enabled transcription carry the content), text-first when subtitles or enabled transcription exist, and OCR of on-screen text when an OCR engine is installed. Any level can fetch an individual frame at a timestamp as evidence or re-view a segment in high resolution via `start`/`end`. The choice is saved as the default for every `watch_video` call.
 - After speech recognition is enabled (see “Enable narration transcription” below), narration is transcribed with timestamps and cached in 60-second chunks.
 - Pasting a Douyin share message turns its link into a clickable video chip and folds the caption into DSH's native quote style.
+
+### YouTube support (bundled yt-dlp, works out of the box)
+
+- The plugin **bundles yt-dlp 2026.12.12**: Windows ships `vendor/yt-dlp/yt-dlp.exe` (standalone executable); macOS/Linux ships `vendor/yt-dlp/yt-dlp` (Python zipapp, requires `python3`). No separate install is needed. Override with `DSH_VIDEO_MODE_YTDLP` or `YT_DLP_PATH`, or put yt-dlp on `PATH`. If yt-dlp is unavailable or fails, the plugin falls back to YouTube's native page JSON (ANDROID/IOS Innertube), which still provides metadata, captions and media streams.
+- Supported links: `youtube.com/watch?v=…`, `youtu.be/…`, `youtube.com/shorts/…`, `youtube.com/live/…`, `youtube.com/embed/…`, `youtube-nocookie.com/embed/…`, `m.youtube.com`, `music.youtube.com`. Playlists and channel pages are rejected with a clear message — open a specific video first.
+- Caption priority: **manual Simplified Chinese → manual Traditional Chinese → auto-generated Chinese → manual English → auto-generated English → other manual → other auto**. Captions are stored in the video library's `transcript.json` as ~15-second timestamped blocks (`source: captions`), used by `textOnly`, `video_notes(search)`, `video_notes(evidence)` narration windows and `read`. `info.subtitle` shows at most ~12,000 characters (noted when truncated); the full blocks remain cached for search and evidence.
+- Visuals: the highest H.264 MP4 video stream up to 1080p is used for frame extraction (avc1 preferred; another available video stream otherwise), still scaled to at most 1600px. Standard/Dense 6-frame overview sheets, on-demand evidence frames and normal per-frame viewing all work unchanged. Speech transcription uses a dedicated audio stream (m4a/AAC preferred, otherwise another audio stream or a progressive format with audio) and only runs when captions are missing or you explicitly pass `transcribe:true`.
+- Proxy: the **Windows system proxy** is detected automatically and used for YouTube pages, captions and ffmpeg streams; you can also set `DSH_VIDEO_MODE_PROXY` (standard `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` variables are honoured too). Only HTTP/HTTPS proxies are supported; if your proxy is SOCKS-only, enable its HTTP mixed port. When YouTube is unreachable the error says so and suggests checking the network/proxy — it never invents content.
+- Limits: YouTube hot comments/danmaku are not read; videos requiring sign-in, age verification, membership or region access may return only metadata or fail clearly. The plugin does not bypass YouTube restrictions. YouTube endpoints change; the bundled yt-dlp is pinned, so point `DSH_VIDEO_MODE_YTDLP` at a newer version or update the plugin.
+- Privacy: YouTube features contact `youtube.com`, `googlevideo.com`, `ytimg.com` and related third-party hosts directly; your proxy/VPN rules apply. The bundled yt-dlp is third-party software under the Unlicense (see `THIRD_PARTY_NOTICES.md`).
 
 ### Search, evidence, and cross-video comparison
 
@@ -80,7 +90,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.2/dsh-video-mode-1.17.2.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.0/dsh-video-mode-1.18.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -185,6 +195,8 @@ Which operation tools are used depends on what is installed in the current DSH p
 | Edge / Chrome | Browser-assisted Douyin sign-in | No — uses a locally installed browser |
 | `dsh-ego-browser` | Browser automation tools | No — separate DSH plugin |
 | `agent-desktop` | Native desktop MCP | No — install separately |
+| `yt-dlp` | YouTube metadata, formats and captions | **Yes** — bundled (Windows `.exe`; macOS/Linux Python zipapp requiring `python3`; can be overridden with `DSH_VIDEO_MODE_YTDLP`) |
+| `python3` | Runs the bundled yt-dlp zipapp on macOS/Linux | No — use a system yt-dlp or let the native fallback handle it if absent |
 
 Video mode **does not bundle** `agent-desktop`; it is only the optional backend for native desktop actions. Without it, video watching, transcription, plans and browser/file tools still work — only native window control is unavailable.
 
@@ -216,7 +228,7 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - Account cookies are stored through DSH's credential store (records `dsh-video-mode/bilibili` and `dsh-video-mode/douyin`), not in settings files, notes, or logs.
 - Browser-assisted Douyin sign-in launches a separate browser window with a temporary profile, reads the resulting cookies over loopback CDP, then closes and removes the temporary profile. CAPTCHAs, 2FA, and account actions stay with the user.
 - Frames, audio, images, transcripts, and notes remain local in the video library, by default `~/.dsh/video-library`.
-- Video features contact Bilibili, Douyin, direct media hosts, and other third-party servers as needed. Transcription sends audio chunks to the configured speech provider; that provider's own terms and billing apply.
+- Video features contact Bilibili, Douyin, YouTube, direct media hosts, and other third-party servers as needed. YouTube is accessed through the bundled yt-dlp or native page requests. Transcription sends audio chunks to the configured speech provider; that provider's own terms and billing apply.
 - Tutorial execution uses whichever file, shell, browser, or desktop tools are installed in DSH, with the permissions those tools already have.
 
 ## Limitations and safety
@@ -227,8 +239,8 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - The plugin does not bypass CAPTCHAs, access controls, or platform protections, and does not guarantee long-term stability of unofficial platform endpoints.
 - Some Douyin media URLs return 403 because of login state, platform restrictions, or hotlink protection. The plugin tries fallback playback URLs and reports failure clearly; it does not bypass restrictions or invent unseen content.
 - Dedicated API adapters for n8n, Dify, Coze, and similar workflow platforms are not included; those tasks use general browser, CLI, or import-file workflows.
-- YouTube and other sites only have a generic metadata fallback. Without a speech provider, `transcribe` reports that transcription did not complete and how to enable one.
-- Developed and verified mainly on **Windows with DSH 0.4.0-rc.1**. macOS/Linux path and browser candidates exist in code but are not fully tested.
+- YouTube hot comments/danmaku are not read; videos requiring sign-in, age verification, membership or region access may return only metadata or fail clearly (restrictions are not bypassed). YouTube endpoints change and the bundled yt-dlp may become stale — point `DSH_VIDEO_MODE_YTDLP` at a newer version. Without a speech provider, `transcribe` reports that transcription did not complete and how to enable one.
+- Developed and verified mainly on **Windows with DSH 0.4.0-rc.1 / rc.2**. macOS/Linux path and browser candidates exist in code but are not fully tested.
 - Agent Desktop works at standard user privileges for ordinary windows; administrator is only needed when the target app itself runs elevated (do not mix privilege levels). If the executable sits in a workspace folder marked low integrity by a sandbox, Windows starts it at low integrity and creating `%ProgramData%\agent-desktop\<SID>\interaction.lock` fails with `lease_directory_untrusted` / access denied; put it in a normal user directory such as `%USERPROFILE%\.dsh\agent-desktop\` and fully restart DSH. The plugin isolates its state under `~/.dsh-agent-desktop` by default (override with `AGENT_DESKTOP_HOME`), avoiding `~/.agent-desktop` ACLs added by other tools (for example sandboxes) that cause `private file DACL grants an untrusted principal`. The settings snapshot test prefers a window other than DSH itself, so DSH's own Electron accessibility tree cannot make a working install look broken.
 
 ## Development
@@ -239,7 +251,7 @@ There are no runtime JS dependencies to install. The test suite uses only Node b
 npm test
 ```
 
-Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates (including sheet accounting), duration probing and long-video confirmation, structured tutorial progress, local command discovery, client-side paste conversion and the parse-level menu, cross-video search and jump links, contact sheets (real FFmpeg tiling, reuse, and failure fallback), cached evidence, text-only rendering and overview-sheet rendering.
+Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates (including sheet accounting), duration probing and long-video confirmation, structured tutorial progress, local command discovery, client-side paste conversion and the parse-level menu, cross-video search and jump links, contact sheets (real FFmpeg tiling, reuse, and failure fallback), cached evidence, text-only rendering and overview-sheet rendering, YouTube URL recognition, caption parsing (XML/JSON3/VTT), yt-dlp format/caption selection and the presence of the bundled binaries.
 
 ## License
 

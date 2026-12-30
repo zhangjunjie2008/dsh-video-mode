@@ -3,7 +3,8 @@
  * subtitles/danmaku, and sample keyframes as real images.
  *
  * Platforms: Bilibili (full), Douyin (full via the app feed endpoint),
- * YouTube and other sites (Open Graph fallback).
+ * YouTube (full via the bundled yt-dlp, with native page fallback), and other
+ * sites (Open Graph fallback).
  */
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
@@ -14,6 +15,7 @@ import { DEFAULT_LIBRARY_ROOT } from './library-dir.js'
 import { estimateProbeCost, formatYuan } from './cost-estimate.js'
 import { buildContactSheets } from './contact-sheet.js'
 import { transcriptAround, videoJumpUrl } from './video-knowledge.js'
+import { loadYoutubeInfo, parseYoutubeUrl } from './youtube.js'
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -235,7 +237,7 @@ export async function resolveTarget(text, signal) {
  */
 export async function resolveTargetDetailed(text, signal, { trace = [] } = {}) {
   const raw = String(text ?? '').trim()
-  if (raw.length === 0) throw new Error('请提供一个视频链接、BV 号或抖音分享文案')
+  if (raw.length === 0) throw new Error('请提供一个视频链接、BV 号、抖音分享文案或 YouTube 链接')
 
   const bv = raw.match(/BV[0-9A-Za-z]{10}/)
   if (bv !== null && !/https?:\/\//u.test(raw)) {
@@ -307,7 +309,24 @@ export async function resolveTargetDetailed(text, signal, { trace = [] } = {}) {
     }
   }
   if (hostIs(host, 'youtube.com') || hostIs(host, 'youtu.be')) {
-    return { platform: 'youtube', type: 'unknown', url, resolvedUrl, sourceUrl: raw }
+    const youtube = parseYoutubeUrl(url)
+    if (youtube === undefined) {
+      throw new Error(`这个 YouTube 链接里没有找到视频 ID（播放列表、频道主页等暂不支持，请打开一个具体视频；最终链接：${url}）`)
+    }
+    return {
+      platform: 'youtube',
+      type: 'video',
+      id: youtube.videoId,
+      url: youtube.canonicalUrl,
+      resolvedUrl,
+      sourceUrl: raw,
+    }
+  }
+  if (hostIs(host, 'youtube-nocookie.com')) {
+    const youtube = parseYoutubeUrl(url)
+    if (youtube !== undefined) {
+      return { platform: 'youtube', type: 'video', id: youtube.videoId, url: youtube.canonicalUrl, resolvedUrl, sourceUrl: raw }
+    }
   }
   const mediaType = directMediaType(url)
   if (mediaType !== undefined) {
@@ -840,7 +859,7 @@ export async function readVideoEvidence(
         let videoUrl = info.videoUrl
         if ((videoUrl === undefined || videoUrl === '') && Array.isArray(info.videoUrls)) {
           for (const candidate of info.videoUrls.slice(0, 4)) {
-            const measured = await ffprobeDuration(candidate, info.videoHeaders ?? {}, ffmpegPath, signal, 8000)
+            const measured = await ffprobeDuration(candidate, info.videoHeaders ?? {}, ffmpegPath, signal, 8000, info.httpProxy)
             if (measured > 0) {
               videoUrl = candidate
               break
@@ -857,6 +876,7 @@ export async function readVideoEvidence(
             width: FRAME_WIDTH,
             attach: false,
             collectNotes: false,
+            proxy: info.httpProxy,
           })
           const usable = extracted.filter((frame) => frame.path !== '')
           for (const frame of usable) {
@@ -1490,6 +1510,7 @@ async function loadDirect(target, options, signal, notes) {
 async function loadTargetInfo(target, options, signal, notes) {
   if (target.platform === 'bilibili') return loadBilibili(target, options, signal, notes)
   if (target.platform === 'douyin') return loadDouyin(target, options, signal, notes)
+  if (target.platform === 'youtube') return loadYoutubeInfo(target, options, signal, notes)
   if (target.platform === 'direct') return loadDirect(target, options, signal, notes)
   return loadGeneric(target, options, signal, notes)
 }
@@ -1737,8 +1758,30 @@ async function saveTranscriptChunks(target, chunks) {
   await writeFile(transcriptPath(target), JSON.stringify(chunks, null, 2), 'utf8')
 }
 
+/**
+ * Store caption tracks (e.g. YouTube subtitles) as timestamped chunks in
+ * transcript.json so video_notes search and evidence windows can use them.
+ * Existing speech-recognition chunks are preserved; previous captions are
+ * replaced by the fresh ones.
+ */
+async function saveCaptionChunks(target, chunks) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return
+  const existing = (await readTranscriptChunks(target)).filter((chunk) => chunk?.source !== 'captions')
+  const captions = chunks
+    .filter((chunk) => chunk !== null && typeof chunk === 'object' && typeof chunk.text === 'string' && chunk.text.trim() !== '')
+    .map((chunk) => ({
+      from: Number(chunk.from),
+      to: Number(chunk.to),
+      text: chunk.text.trim(),
+      source: 'captions',
+    }))
+    .filter((chunk) => Number.isFinite(chunk.from) && Number.isFinite(chunk.to))
+  if (captions.length === 0) return
+  await saveTranscriptChunks(target, [...existing, ...captions])
+}
+
 /** Extract one audio window as canonical 16 kHz mono WAV for speech recognition. */
-async function extractAudioChunk(videoUrl, headers, from, seconds, { signal, ffmpegPath }) {
+async function extractAudioChunk(videoUrl, headers, from, seconds, { signal, ffmpegPath, proxy }) {
   const file = join(tmpdir(), `dsh-audio-${randomUUID()}.wav`)
   try {
     const result = await runProcess(
@@ -1757,6 +1800,7 @@ async function extractAudioChunk(videoUrl, headers, from, seconds, { signal, ffm
         '1',
         '-reconnect_delay_max',
         '3',
+        ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
         '-headers',
         headerString(headers),
         '-ss',
@@ -1792,8 +1836,15 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
   const result = { text: '', chunks: 0, error: undefined }
   const duration = Number(info.duration) || 0
   if (duration <= 0 || plan.to <= plan.from || info.videoUrl === undefined || info.videoUrl === '') return result
+  const audioUrl = typeof info.audioUrl === 'string' && info.audioUrl !== '' ? info.audioUrl : info.videoUrl
+  const audioHeaders = typeof info.audioUrl === 'string' && info.audioUrl !== '' ? info.audioHeaders ?? info.videoHeaders ?? {} : info.videoHeaders ?? {}
 
-  const all = await readTranscriptChunks(target)
+  const stored = await readTranscriptChunks(target)
+  // Captions live in transcript.json too (so evidence/search can use them),
+  // but they are not cached speech chunks: keep them separate when looking up
+  // 60-second speech segments and preserve them when writing new speech.
+  const captionChunks = stored.filter((chunk) => chunk?.source === 'captions')
+  const all = stored.filter((chunk) => chunk?.source !== 'captions')
   const wanted = []
   const missing = []
   for (let index = Math.floor(plan.from / SPEECH_CHUNK_SECONDS); index <= Math.floor((plan.to - 0.05) / SPEECH_CHUNK_SECONDS); index += 1) {
@@ -1826,9 +1877,10 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
       } else {
         for (const entry of missing) {
           try {
-            const audio = await extractAudioChunk(info.videoUrl, info.videoHeaders ?? {}, entry.from, entry.to - entry.from, {
+            const audio = await extractAudioChunk(audioUrl, audioHeaders, entry.from, entry.to - entry.from, {
               signal,
               ffmpegPath,
+              proxy: info.httpProxy,
             })
             const spec = speech.resolve({ audio: new Uint8Array(audio), language: 'auto' })
             const transcript = await speech.transcribe(
@@ -1839,7 +1891,7 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
             entry.provider = spec.provider?.info?.id ?? ''
             entry.at = new Date().toISOString()
             all.push(entry)
-            await saveTranscriptChunks(target, all)
+            await saveTranscriptChunks(target, [...captionChunks, ...all])
             result.chunks += 1
           } catch (error) {
             result.error = truncate(`${error?.code ?? ''} ${error?.message ?? error}`.trim(), 200)
@@ -1859,13 +1911,24 @@ async function transcribeRange(target, info, plan, { speech, signal, ffmpegPath,
 
 /* -------------------------------------------------------------------- Frames */
 
-async function ffprobeDuration(url, headers, ffmpegPath, signal, timeoutMs = 20000) {
+async function ffprobeDuration(url, headers, ffmpegPath, signal, timeoutMs = 20000, proxy) {
   const ffprobe = ffmpegPath.endsWith('ffmpeg.exe')
     ? ffmpegPath.replace(/ffmpeg\.exe$/u, 'ffprobe.exe')
     : ffmpegPath.replace(/ffmpeg$/u, 'ffprobe')
   const result = await runProcessOutput(
     ffprobe,
-    ['-v', 'error', '-headers', headerString(headers), '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', url],
+    [
+      '-v',
+      'error',
+      ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
+      '-headers',
+      headerString(headers),
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'default=nw=1:nk=1',
+      url,
+    ],
     timeoutMs,
     signal,
   )
@@ -2137,7 +2200,7 @@ export async function extractFrames(
   videoUrl,
   headers,
   info,
-  { times, frameDir, saveImage, signal, ffmpegPath, width = FRAME_WIDTH, attach = true, collectNotes = true },
+  { times, frameDir, saveImage, signal, ffmpegPath, width = FRAME_WIDTH, attach = true, collectNotes = true, proxy },
 ) {
   if (videoUrl === '' || videoUrl === undefined || times.length === 0) return []
   const dir = frameDir ?? join(tmpdir(), `dsh-watch-${randomUUID()}`)
@@ -2187,6 +2250,7 @@ export async function extractFrames(
           '1',
           '-reconnect_delay_max',
           '3',
+          ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
           '-headers',
           headerString(headers),
           '-ss',
@@ -2307,7 +2371,7 @@ export async function extractEfficientFrames(
   videoUrl,
   headers,
   info,
-  { times, frameDir, saveImage, signal, ffmpegPath, interval = 0, textChannel = 'visual' },
+  { times, frameDir, saveImage, signal, ffmpegPath, interval = 0, textChannel = 'visual', proxy },
 ) {
   const candidates = await extractFrames(videoUrl, headers, info, {
     times,
@@ -2318,6 +2382,7 @@ export async function extractEfficientFrames(
     width: EFFICIENT_OVERVIEW_WIDTH,
     attach: false,
     collectNotes: false,
+    proxy,
   })
   const usable = candidates.filter((frame) => frame.path !== '')
   const vectors = await mapLimit(usable, 3, (frame) => frameGrayVector(frame.path, ffmpegPath, signal))
@@ -2737,11 +2802,24 @@ export async function watchVideo(
     stage = '读取元数据'
     const probeOnly = input.probeOnly === true
     const continuation = Number(input.start ?? 0) > 0.05
+    // Reuse YouTube captions already saved in the library (saves a network
+    // round-trip and avoids YouTube's caption endpoint rate limit on re-watch).
+    let cachedCaptions
+    if (target.platform === 'youtube' && !probeOnly && input.subtitles !== false && !continuation) {
+      try {
+        cachedCaptions = (await readTranscriptChunks(target)).filter(
+          (chunk) => chunk?.source === 'captions' && typeof chunk.text === 'string' && chunk.text.trim() !== '',
+        )
+      } catch {
+        cachedCaptions = undefined
+      }
+    }
     const options = {
       comments: !probeOnly && input.comments !== false && !continuation,
       danmaku: !probeOnly && input.danmaku === true && !continuation,
       subtitles: !probeOnly && input.subtitles !== false && !continuation,
       cookies,
+      ...(cachedCaptions !== undefined && cachedCaptions.length > 0 ? { cachedCaptions } : {}),
     }
     const notes = []
     const info = await loadTargetInfo(target, options, signal, notes)
@@ -2757,7 +2835,7 @@ export async function watchVideo(
       info.videoUrl !== ''
     ) {
       stage = '探测时长'
-      const probed = await ffprobeDuration(info.videoUrl, info.videoHeaders ?? {}, ffmpegPath, signal)
+      const probed = await ffprobeDuration(info.videoUrl, info.videoHeaders ?? {}, ffmpegPath, signal, 20000, info.httpProxy)
       if (probed > 0) info.duration = probed
     }
 
@@ -2796,6 +2874,15 @@ export async function watchVideo(
       stage = '保存记录'
       info.library = await writeVideoMeta(target, info)
       return info
+    }
+
+    if (Array.isArray(info.captionChunks) && info.captionChunks.length > 0) {
+      stage = '保存字幕'
+      try {
+        await saveCaptionChunks(target, info.captionChunks)
+      } catch {
+        /* a caption cache write must not block the viewing pass */
+      }
     }
 
     const textOnly = input.textOnly === true
@@ -2855,7 +2942,7 @@ export async function watchVideo(
       // Keep preflight bounded: an unavailable CDN can otherwise cost a full
       // probe timeout for every mirror exposed by the video metadata.
       for (const candidate of info.videoUrls.slice(0, 4)) {
-        const measured = await ffprobeDuration(candidate, info.videoHeaders ?? {}, ffmpegPath, signal, 8000)
+        const measured = await ffprobeDuration(candidate, info.videoHeaders ?? {}, ffmpegPath, signal, 8000, info.httpProxy)
         if (measured > 0) {
           info.videoUrl = candidate
           if (!(Number(info.duration) > 0)) info.duration = measured
@@ -2880,6 +2967,7 @@ export async function watchVideo(
             ffmpegPath,
             interval: plan.interval,
             textChannel,
+            proxy: info.httpProxy,
           })
           info.frames = result.frames
           info.efficient = result.meta
@@ -2902,6 +2990,7 @@ export async function watchVideo(
             saveImage,
             signal,
             ffmpegPath,
+            proxy: info.httpProxy,
           })
         }
       } catch (error) {

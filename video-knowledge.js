@@ -146,9 +146,9 @@ export function formatClock(seconds) {
 }
 
 /**
- * A timestamped link back to the source video. Bilibili/Douyin get `?t=`
- * (Bilibili honours it and preserves params such as `p`); other links use a
- * `#t=` fragment.
+ * A timestamped link back to the source video. Bilibili, Douyin and YouTube
+ * get `?t=` (Bilibili preserves params such as `p`); other links use a `#t=`
+ * fragment.
  */
 export function videoJumpUrl(url, time) {
   const source = String(url ?? '')
@@ -162,7 +162,10 @@ export function videoJumpUrl(url, time) {
       host === 'bilibili.com' ||
       host.endsWith('.bilibili.com') ||
       host === 'douyin.com' ||
-      host.endsWith('.douyin.com')
+      host.endsWith('.douyin.com') ||
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be'
     ) {
       parsed.searchParams.set('t', String(whole))
       return parsed.toString()

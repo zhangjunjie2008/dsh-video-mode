@@ -27,8 +27,8 @@
 
 ### 完整看视频
 
-- 支持哔哩哔哩、抖音视频和抖音图文笔记，以及直链视频/音频；YouTube 等其它站点目前仅有通用网页元数据兜底。
-- 读取标题、作者、时长、简介、播放数据、热门评论、字幕和弹幕（可用性取决于平台与登录状态）。
+- 支持哔哩哔哩、抖音视频和抖音图文笔记、**YouTube 视频**（watch、youtu.be、Shorts、live、embed）以及直链视频/音频；其它站点仅有通用网页元数据兜底。
+- 读取标题、作者、时长、简介、播放数据、热门评论、字幕和弹幕（可用性取决于平台与登录状态）。YouTube 读取标题、频道、时长、发布时间、简介、标签、播放/点赞/评论数、字幕（不读取热评/弹幕）。
 - 按时间抽帧并把真实画面交给支持图片的模型；画面宽度最高 1600px。标准与精细模式下，画面默认**每 6 帧拼成一张 2 列×3 行的总览图**（每帧约 800px，按行从左到右，顺序见 `sheets[].labels`），用少量图片 token 覆盖整条时间轴；传 `contactSheet:false` 可改为逐张高清单帧。
 - 普通观看按批返回，避免一次消耗太多 token。教程类可以使用 `fullStudy: true`，单次调用覆盖到片尾并返回约 90–120 帧（短片更少；默认拼成约 15–20 张总览图）。
 - **文本优先**：`watch_video({url, textOnly:true, transcribe:true})` 只读取字幕与旁白转写、不抽帧，适合先低成本通读长教程、建立时间轴。结果会标明 `textOnly`，不会被当作看过画面；需要画面细节时再用下面“按需证据”。
@@ -38,6 +38,16 @@
 - 输入框左下角的 **解析等级** 菜单（仅视频模式显示）：**自动** 先探测再按需解析；**标准** 单次覆盖全片（约 90–120 帧，默认拼成总览图）；**精细** 分段高密度解析，目标约 300 帧、每段最多 20 帧、默认拼成总览图，多次调用直到覆盖全片；**高效** 最省 token——低分辨率（640px）候选帧按画面变化去重，只保留真正不同的画面（最多约 40 帧，有字幕或已开启旁白转写时只留约 16 张锚点），有字幕或已开启旁白转写时以文本为主，本机有 OCR 引擎时还会把画面文字抽成文本。任何等级需要核对单帧细节时，都可以按时间点取“证据原帧”或按 `start/end` 高清重看。选择会保存为默认值，每次 `watch_video` 调用自动生效。
 - 开启语音识别后（见下文「开启语音转写」），可以按 60 秒一段转写旁白，带时间戳与画面对照，并缓存已转写片段。
 - 抖音分享文案粘贴后，视频链接会变成可点击的引用芯片，正文自动折叠为 DSH 的「抖音文案」引用块；普通链接或自己写的说明不会被强制折叠。
+
+### YouTube 支持（内置 yt-dlp，开箱即用）
+
+- 插件**内置了 yt-dlp 2026.12.12**，不需要用户另外安装：Windows 随包提供 `vendor/yt-dlp/yt-dlp.exe`（独立可执行文件）；macOS/Linux 随包提供 `vendor/yt-dlp/yt-dlp`（Python zipapp，需要 `python3`）。也可以设置 `DSH_VIDEO_MODE_YTDLP` 或 `YT_DLP_PATH` 指向你自己的 yt-dlp，或把它放到 `PATH`。yt-dlp 不可用/失败时自动回退到 YouTube 原生页面解析（ANDROID/IOS Innertube），仍能读取元数据、字幕与媒体流。
+- 支持链接：`youtube.com/watch?v=…`、`youtu.be/…`、`youtube.com/shorts/…`、`youtube.com/live/…`、`youtube.com/embed/…`、`youtube-nocookie.com/embed/…`、`m.youtube.com`、`music.youtube.com`。播放列表/频道主页不支持（会明确报错，请打开具体视频）。
+- 字幕语言优先级：**中文简体人工 → 中文繁体人工 → 中文自动生成 → 英文人工 → 英文自动 → 其他人工 → 其他自动**。字幕按约 15 秒时间块写入视频库的 `transcript.json`（`source: captions`），可直接用于 `textOnly`、`video_notes(search)`、`video_notes(evidence)` 的旁白窗口和 `read`。`info.subtitle` 中最多显示约 12,000 字符（超出时在 notes 中说明），完整字幕块仍保留用于检索和取证。
+- 画面：默认取最高不超过 1080p 的 H.264 MP4 视频流（优先 avc1；没有时用其他可用视频流）用于抽帧，`scale=1600` 逻辑不变；标准/精细模式的 6 帧总览拼图、按需证据原帧、普通逐帧模式都照常可用。语音转写使用独立的音频流（优先 m4a/AAC；没有时用其他音频流或带音频的 progressive 格式），只有在字幕缺失或你要求 `transcribe:true` 时才发生。
+- 代理：**Windows 系统代理**会被自动识别并用于 YouTube 的页面、字幕和 ffmpeg 拉流；也可以设置 `DSH_VIDEO_MODE_PROXY`（同样认 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` 等标准变量）。代理只支持 HTTP/HTTPS 类型；如果代理仅支持 SOCKS，请让代理同时开启 HTTP 混合端口。无法访问 YouTube 时，错误信息会明确提示检查网络/代理，不会编造内容。
+- 限制：YouTube 不读取热评/弹幕；需要登录、年龄验证、会员或地区限制的视频可能只拿到元数据或明确失败，插件不会绕过 YouTube 的限制。YouTube 接口会变化，内置 yt-dlp 是固定版本，可用 `DSH_VIDEO_MODE_YTDLP` 指向更新版本（或等待插件更新）。
+- 隐私：使用 YouTube 功能会直接访问 `youtube.com`、`googlevideo.com`、`ytimg.com` 等第三方域名；代理或 VPN 的流量规则按其自身配置执行。内置 yt-dlp 为 Unlicense 第三方程序（见 `THIRD_PARTY_NOTICES.md`）。
 
 ### 检索、证据与跨视频对比
 
@@ -87,7 +97,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.17.2/dsh-video-mode-1.17.2.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.0/dsh-video-mode-1.18.0.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。
@@ -192,6 +202,8 @@ Agent 的内部流程是：
 | Edge / Chrome | 浏览器辅助的抖音扫码登录 | 否，使用本机已安装的浏览器 |
 | `dsh-ego-browser` | 网页自动化 `ego_*` 工具 | 否，作为 DSH 插件单独安装 |
 | `agent-desktop` | 原生桌面操作 MCP | 否，单独安装 |
+| `yt-dlp` | YouTube 元数据、格式与字幕解析 | **是**，随插件内置（Windows .exe；macOS/Linux 为需要 `python3` 的 zipapp；均可被 `DSH_VIDEO_MODE_YTDLP` 覆盖） |
+| `python3` | 在 macOS/Linux 上运行内置的 yt-dlp zipapp | 否；没有时可用系统 yt-dlp 或回退到原生解析 |
 
 ### 配置 agent-desktop（可选）
 
@@ -225,7 +237,7 @@ Windows 上建议把可执行文件放在普通用户目录，例如 `%USERPROFI
 - 账号 Cookie 交给 DSH 凭据存储保存（凭据记录为 `dsh-video-mode/bilibili` 和 `dsh-video-mode/douyin`），插件不会把它们写入设置文件、笔记或日志。
 - 抖音浏览器登录会启动一个使用临时目录的独立浏览器窗口，通过本机回环 CDP 读取登录 Cookie，并在完成后关闭和清理临时目录；它不会接管你的日常浏览器。验证码、二次验证和账号操作由用户本人完成。
 - 视频帧、音频、图片、转写和笔记保存在本机视频库，默认是 `~/.dsh/video-library`，可在设置页修改。
-- 使用视频功能时会访问哔哩哔哩、抖音、直链媒体等第三方服务器。启用转写时，音频会交给你在 DSH 中配置的语音识别服务；若该服务在云端，按它的条款和计费规则处理。
+- 使用视频功能时会访问哔哩哔哩、抖音、YouTube、直链媒体等第三方服务器。YouTube 访问通过内置 yt-dlp 或原生页面请求；启用转录时，音频会交给你在 DSH 中配置的语音识别服务；若该服务在云端，按它的条款和计费规则处理。
 - Agent 在执行教程时会调用你已安装的文件、终端、浏览器或桌面工具，这些工具拥有的权限就是它在执行时的权限。
 
 ## 限制与安全边界
@@ -236,8 +248,8 @@ Windows 上建议把可执行文件放在普通用户目录，例如 `%USERPROFI
 - 不绕过验证码、访问控制或平台风控；不保证所有平台的接口长期稳定。
 - 抖音的部分媒体地址可能因登录状态、平台限制或防盗链返回 403。插件会尝试备用播放地址并明确报告失败，不会绕过限制或编造未看到的画面。
 - 目前没有 n8n、Dify、Coze 等平台的专用 API 适配器；这类任务通过浏览器、CLI、导入文件等通用工具完成。
-- YouTube 等站点只做通用页面元数据抓取，不能保证抽帧。无可用语音识别服务时，`transcribe` 会报告未完成并提示开启步骤。
-- 主要在 **Windows + DSH 0.4.0-rc.1** 上开发和验证；macOS/Linux 的路径和浏览器候选已有代码支持，但未完整实测。
+- YouTube 不读取热评/弹幕；需要登录、年龄验证、会员或受地区限制的视频可能只得到元数据或明确报错（不会绕过限制）。YouTube 接口变化时内置 yt-dlp 可能过期，可通过 `DSH_VIDEO_MODE_YTDLP` 指定更新的版本。无可用语音识别服务时，`transcribe` 会报告未完成并提示开启步骤。
+- 主要在 **Windows + DSH 0.4.0-rc.1 / rc.2** 上开发和验证；macOS/Linux 的路径和浏览器候选已有代码支持，但未完整实测。
 - `agent-desktop` 普通权限即可操作普通程序窗口，不要求管理员；只有目标程序本身以管理员运行时才需要相同权限（不要混用标准/管理员）。若可执行文件位于被沙箱标记为低完整性的工作区目录，Windows 会以低完整性启动它，导致创建 `%ProgramData%\agent-desktop\<SID>\interaction.lock` 时报告 `lease_directory_untrusted` / `拒绝访问`；请把它放到普通用户目录（如 `%USERPROFILE%\.dsh\agent-desktop\`）并完整重启 DSH。插件默认把状态目录隔离到 `~/.dsh-agent-desktop`（可用 `AGENT_DESKTOP_HOME` 覆盖），避免其它工具（如沙箱）改过的 `~/.agent-desktop` ACL 导致 `private file DACL grants an untrusted principal`；设置页的“测试快照”会优先选择非 DSH 窗口，避免 DSH 自身 Electron 窗口的可访问性树拖慢或误报。
 
 ## 开发与测试
@@ -248,7 +260,7 @@ Windows 上建议把可执行文件放在普通用户目录，例如 `%USERPROFI
 npm test
 ```
 
-测试覆盖：视频库路径校验与迁移、设置校验与解析等级、分页/全片/高密度分段计划、费用与 token 估算（含拼图口径）、时长探测与长视频确认、结构化教程状态、本地命令发现、客户端粘贴转化与解析等级菜单、跨视频检索与跳转链接、关键帧拼图（真实 FFmpeg 拼图/复用/失败降级）、缓存证据、只读文本通读与拼图渲染。
+测试覆盖：视频库路径校验与迁移、设置校验与解析等级、分页/全片/高密度分段计划、费用与 token 估算（含拼图口径）、时长探测与长视频确认、结构化教程状态、本地命令发现、客户端粘贴转化与解析等级菜单、跨视频检索与跳转链接、关键帧拼图（真实 FFmpeg 拼图/复用/失败降级）、缓存证据、只读文本通读与拼图渲染、YouTube 链接识别、字幕解析（XML/JSON3/VTT）、yt-dlp 格式/字幕选择与内置二进制存在性。
 
 ## 许可
 
