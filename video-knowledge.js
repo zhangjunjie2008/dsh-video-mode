@@ -157,6 +157,7 @@ export function videoJumpUrl(url, time) {
   const whole = Math.floor(seconds)
   try {
     const parsed = new URL(source)
+    if (parsed.protocol === 'file:') return source
     const host = parsed.hostname.toLowerCase()
     if (
       host === 'bilibili.com' ||

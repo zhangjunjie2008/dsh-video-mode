@@ -705,12 +705,13 @@ window.__ModuleLoader__.load({
       title: '视频模式',
       subtitle: '设置视频读取、账号、缓存和电脑操作的默认行为。',
       platformsTitle: '支持平台',
-      platformsDesc: '可直接粘贴视频链接、BV 号、抖音分享文案或 YouTube 链接。',
+      platformsDesc: '可直接粘贴视频链接、BV 号、抖音分享文案、YouTube 链接，或本地视频 / 音频文件的绝对路径。',
       platformTagBilibili: '哔哩哔哩',
       platformTagDouyin: '抖音 · 视频 / 图文',
       platformTagYoutube: 'YouTube',
+      platformTagLocal: '本地视频 / 音频文件',
       platformTagDirect: '直链视频 / 音频',
-      platformsNote: 'YouTube 由插件内置的 yt-dlp 解析，无需在这里登录；B 站 / 抖音登录可提高需要登录的字幕和受限内容的成功率。其它网页目前只读取标题与简介。',
+      platformsNote: 'YouTube 由插件内置的 yt-dlp 解析，无需在这里登录；B 站 / 抖音登录可提高需要登录的字幕和受限内容的成功率。本地文件请粘贴绝对路径（支持 mp4 / mkv / mov / webm / mp3 / wav / m4a 等），探测和抽帧在本机完成，原文件不会被移动或上传。其它网页目前只读取标题与简介。',
       refresh: '刷新',
       refreshing: '刷新中…',
       loading: '正在加载视频模式设置…',
@@ -722,7 +723,7 @@ window.__ModuleLoader__.load({
       actionFailed: '操作失败',
       hostUnavailable: '视频模式设置接口未加载：请完整重启 DSH。',
       accountsTitle: '平台账号',
-      accountsDesc: '仅哔哩哔哩与抖音需要登录，YouTube 无需登录。登录或导入 Cookie 后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
+      accountsDesc: '仅哔哩哔哩与抖音需要登录，YouTube 与本地文件无需登录。登录或导入 Cookie 后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
       bilibili: '哔哩哔哩',
       douyin: '抖音',
       configured: '已配置',
@@ -924,6 +925,7 @@ window.__ModuleLoader__.load({
       platformBilibili: '哔哩哔哩',
       platformDouyin: '抖音',
       platformYoutube: 'YouTube',
+      platformLocal: '本地',
       platformDirect: '直链',
       platformGeneric: '网页',
       platformUnknown: '未知',
@@ -934,12 +936,13 @@ window.__ModuleLoader__.load({
       title: 'Video mode',
       subtitle: 'Defaults for video reading, accounts, cache, and desktop actions.',
       platformsTitle: 'Supported platforms',
-      platformsDesc: 'Paste a video link, BV id, Douyin share text, or YouTube link directly.',
+      platformsDesc: 'Paste a video link, BV id, Douyin share text, YouTube link, or an absolute path to a local video / audio file.',
       platformTagBilibili: 'Bilibili',
       platformTagDouyin: 'Douyin · videos / image posts',
       platformTagYoutube: 'YouTube',
+      platformTagLocal: 'Local video / audio file',
       platformTagDirect: 'Direct video / audio',
-      platformsNote: 'YouTube is resolved by the bundled yt-dlp and needs no sign-in here. Bilibili / Douyin sign-in improves success for login-required subtitles and restricted content. Other web pages currently return only title and description.',
+      platformsNote: 'YouTube is resolved by the bundled yt-dlp and needs no sign-in here. Bilibili / Douyin sign-in improves success for login-required subtitles and restricted content. Local files need an absolute path (mp4 / mkv / mov / webm / mp3 / wav / m4a and more); probing and frame extraction stay on this machine and the original file is never moved or uploaded. Other web pages currently return only title and description.',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
       loading: 'Loading video mode settings…',
@@ -951,7 +954,7 @@ window.__ModuleLoader__.load({
       actionFailed: 'Action failed',
       hostUnavailable: 'The video mode settings endpoint is not loaded. Fully restart DSH.',
       accountsTitle: 'Platform accounts',
-      accountsDesc: 'Only Bilibili and Douyin require sign-in; YouTube does not. Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
+      accountsDesc: 'Only Bilibili and Douyin require sign-in; YouTube and local files do not. Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
       bilibili: 'Bilibili',
       douyin: 'Douyin',
       configured: 'Configured',
@@ -1153,6 +1156,7 @@ window.__ModuleLoader__.load({
       platformBilibili: 'Bilibili',
       platformDouyin: 'Douyin',
       platformYoutube: 'YouTube',
+      platformLocal: 'Local',
       platformDirect: 'Direct URL',
       platformGeneric: 'Web page',
       platformUnknown: 'Unknown',
@@ -1182,6 +1186,7 @@ window.__ModuleLoader__.load({
       if (platform === 'bilibili') return t('platformBilibili')
       if (platform === 'douyin') return t('platformDouyin')
       if (platform === 'youtube') return t('platformYoutube')
+      if (platform === 'local') return t('platformLocal')
       if (platform === 'direct') return t('platformDirect')
       if (platform === 'generic') return t('platformGeneric')
       return t('platformUnknown')
@@ -1785,6 +1790,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagBilibili')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagDouyin')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagYoutube')),
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagLocal')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagDirect'))),
             h('p', { className: 'dsh-vm-hint' }, t('platformsNote'))))
       }

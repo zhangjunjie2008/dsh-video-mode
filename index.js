@@ -16,7 +16,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.18.2'
+} from './watch-core.js?v=1.19.0'
 import { exportNotesFile } from './notes-export.js'
 import { searchVideoLibrary } from './video-knowledge.js'
 import { resolvePricing } from './pricing.js'
@@ -330,7 +330,7 @@ const WATCH_PARAMETERS = {
     url: {
       type: 'string',
       description:
-        '视频或抖音图文笔记链接、BV 号、av 号，或直接粘贴整段分享文案（会自动提取其中的链接）。支持哔哩哔哩、抖音、YouTube（watch / youtu.be / Shorts / live / embed 链接）和直链音视频。',
+        '视频或抖音图文笔记链接、BV 号、av 号、本地视频/音频文件的绝对路径（如 C:\\Videos\\demo.mp4 或 file:///C:/Videos/demo.mp4），或直接粘贴整段分享文案（会自动提取其中的链接）。支持哔哩哔哩、抖音、YouTube（watch / youtu.be / Shorts / live / embed 链接）、直链音视频和本地媒体文件；本地文件不支持相对路径。',
     },
     start: {
       type: 'number',
@@ -409,6 +409,7 @@ const WATCH_PARAMETERS = {
 const WATCH_DESCRIPTION = [
   '打开并“看”一个视频或抖音图文笔记：读取标题、作者、时长、简介、播放数据、热门评论与字幕；视频按时间抽帧返回真实画面，图文笔记按原帖顺序返回图片。只想先知道时长和预计消耗时传 probeOnly:true：只返回基本信息、类型、时长与估算，不抽帧、不转写、不下载图片、不返回简介/评论/字幕、不写入视频库。探测结果里的 cost（若存在）给出各方案的预计 token 与“画面输入参考”金额（只含解析调用的输入 token，不是整轮账单）；渲染结果里还会按这些参考金额给出“整轮粗估”区间。金额依赖用户在视频模式设置里填写的模型/语音单价，实际以平台账单为准。',
   'YouTube：插件内置 yt-dlp（Windows 随包提供，macOS/Linux 提供 Python zipapp），会读取标题、频道、时长、简介、播放量/点赞/评论数、字幕、高清视频流和独立音频流；同样支持 probeOnly、textOnly、fullStudy/denseStudy 拼图、按需取证和检索。YouTube 字幕优先中文（简/繁，人工或自动），其次英文；如果已有字幕，先读字幕即可，通常不需要再传 transcribe=true，只有字幕缺失或需要核对口播时才用语音转写。YouTube 不读取热评/弹幕。若返回代理/网络错误，如实告诉用户需能访问 YouTube（系统代理会被自动识别，也可设 DSH_VIDEO_MODE_PROXY）；不要声称已自行安装 yt-dlp。',
+  '本地文件：用户给出本地视频或音频文件的绝对路径（如 C:\\Videos\\demo.mp4、/home/me/demo.mkv、file:///C:/Videos/demo.mp4），可直接传给 watch_video；相对路径不支持，遇到时请让用户提供绝对路径。本地文件支持 probeOnly（用 ffprobe 探测时长与费用）、长视频确认、标准/精细 6 帧总览拼图、普通分页、高效去重、按需证据、textOnly（本地文件没有字幕时文本为空；有语音服务时可传 transcribe=true 转写）、视频库检索和结构化执行计划；纯音频文件按 audio 类型处理，主要依赖语音转写。抽帧与探测都在本机完成，原始文件不会被移动或上传；只有启用语音转写时，音频片段才会交给已配置的语音识别服务。',
   '先问用户再解析：用户只给了链接、没有明确要求解析时，先用 probeOnly:true 探测，把时长、预计帧数、可能的转写音频分钟数、画面输入参考与整轮粗估（如有）告诉用户，由用户决定是否解析；不要擅自消耗。',
   '结果里的 type 会标明 video / note / audio / page 等类型；抖音图文笔记不要按视频抽帧或总结时间轴，直接阅读返回的图片。',
   '教程、讲解、操作演示类：用户确认完整解析后传 fullStudy=true（建议同时 transcribe=true），一次调用会从 start 覆盖到片尾；默认每 6 帧拼成一张总览图返回（每张 2 列×3 行，按行从左到右，顺序见 sheets[].labels），单帧细节用 video_notes(action=evidence, times=[...]) 取高清原帧。不再依赖逐批续看。开启 fullStudy 后忽略 end、frames、maxFrames，调用会更慢。',

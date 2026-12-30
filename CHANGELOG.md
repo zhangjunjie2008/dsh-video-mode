@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.19.0 — 2026-12-30
+
+- **Local video / audio files**: `watch_video` now accepts an absolute path or `file:///` link to a local media file (quoted paths and `~` are supported). Adds platform `local`, with video and audio types; supported video extensions include mp4 / m4v / webm / mov / mkv / avi / flv / m3u8 / ts / wmv / mpg / mpeg / 3gp, and audio extensions include mp3 / m4a / wav / aac / flac / ogg / opus / wma / aiff / aif / m4b / amr / ac3. Relative paths, missing paths, directories and unsupported extensions produce clear errors.
+- Local files use the existing full pipeline: ffprobe duration probing and `probeOnly` cost estimates, long-video confirmation, `textOnly`, Standard/Dense 6-frame overview sheets, paged/efficient framing, on-demand `video_notes(evidence)`, local library storage, `video_notes(search)`, `read`, execution plans and progress. Audio-only files are handled as `audio` (no frames; narration transcription uses the configured speech provider).
+- Local probing, frame extraction and contact sheets run fully on this machine; network-only ffmpeg options/headers/proxy are skipped for local inputs, and ffprobe likewise. Audio-only speech extraction uses the same local pipeline and works with the configured speech provider. Original files are not moved, modified or copied into the library; service-backed narration transcription still sends audio chunks to that provider when enabled. Local file `jumpUrl` values stay as the file URL (no timestamp fragment).
+- Settings → Video mode: the Supported platforms card now lists “本地视频 / 音频文件”, notes absolute paths and local-only processing, and the account description says local files (like YouTube) need no login.
+- READMEs gained a local video/audio section (usage, supported extensions, privacy, limitations), quick-start lines, and test-coverage notes.
+- Tests: new `test/local-media.test.js` (5 tests) covers local path/file URL resolution, quoted paths, rejection of missing/directory/unsupported/relative paths, unchanged local jump URLs, and (with FFmpeg) video probeOnly/fullStudy sheets/cached evidence plus local audio duration + fake speech transcription pipeline. Total: **72 tests** passing.
+
 ## 1.18.2 — 2026-12-30
 
 - Settings → Video mode: the Bilibili and Douyin sign-in cards are now aligned and predictable. Cards stretch to equal height, descriptions reserve a consistent 3-line block so account metadata rows line up, and each card shares the same vertical order: header → description → account info → primary sign-in button → extra body (QR/manual cookie) → bottom actions pinned to the card footer. Bilibili's test/logout buttons and Douyin's update/test/clear buttons now sit on the same baseline; account buttons have a consistent minimum width.

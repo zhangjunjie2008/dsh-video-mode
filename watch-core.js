@@ -8,8 +8,9 @@
  */
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { extname, join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { basename, extname, isAbsolute, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
 import { DEFAULT_LIBRARY_ROOT } from './library-dir.js'
 import { estimateProbeCost, formatYuan } from './cost-estimate.js'
@@ -57,8 +58,8 @@ const FRAME_CACHE_TAG = 'w1600q2'
 const MAX_DESCRIPTION = 1600
 const MAX_COMMENT = 220
 const MAX_NOTE_IMAGES = 20
-const DIRECT_VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'flv', 'm3u8'])
-const DIRECT_AUDIO_EXTENSIONS = new Set(['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus'])
+const DIRECT_VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'flv', 'm3u8', 'ts', 'wmv', 'mpg', 'mpeg', '3gp'])
+const DIRECT_AUDIO_EXTENSIONS = new Set(['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus', 'wma', 'aiff', 'aif', 'm4b', 'amr', 'ac3'])
 const IMAGE_MEDIA_TYPES = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -129,6 +130,17 @@ function headerString(headers) {
     .join('\r\n')}\r\n`
 }
 
+/** Network-only ffmpeg input options; local files must not receive them. */
+function networkInputArgs(url, headers, proxy) {
+  if (!/^https?:\/\//iu.test(String(url ?? ''))) return []
+  const args = ['-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '3']
+  if (typeof proxy === 'string' && proxy !== '') args.push('-http_proxy', proxy)
+  if (headers !== null && typeof headers === 'object' && Object.keys(headers).length > 0) {
+    args.push('-headers', headerString(headers))
+  }
+  return args
+}
+
 /** Spawn a process without a shell and collect stderr; resolves on close. */
 function runProcess(command, args, timeoutMs = 45000) {
   return new Promise((resolve) => {
@@ -196,6 +208,79 @@ function directMediaType(url) {
   return undefined
 }
 
+/** Video/audio type from a local file path's extension. */
+function localMediaType(filePath) {
+  const extension = extname(String(filePath ?? '')).replace(/^\./u, '').toLowerCase()
+  if (DIRECT_VIDEO_EXTENSIONS.has(extension)) return 'video'
+  if (DIRECT_AUDIO_EXTENSIONS.has(extension)) return 'audio'
+  return undefined
+}
+
+/**
+ * Recognize a local media file from an absolute path, a quoted absolute path,
+ * a ~-prefixed path, or a file:// URL. Returns undefined when the text does
+ * not look like a local path; throws a clear error when it does but cannot be
+ * used (missing, directory, unsupported extension, relative path).
+ */
+async function resolveLocalTarget(raw) {
+  let candidate = String(raw ?? '').trim()
+  if (
+    (candidate.startsWith('"') && candidate.endsWith('"')) ||
+    (candidate.startsWith("'") && candidate.endsWith("'"))
+  ) {
+    candidate = candidate.slice(1, -1).trim()
+  }
+  if (candidate === '') return undefined
+  if (candidate.startsWith('~')) candidate = join(homedir(), candidate.slice(1))
+  const looksLikeUrl = /^[a-z][a-z0-9+.-]*:\/\//iu.test(candidate) || /^https?:\/\//iu.test(candidate)
+  let filePath
+  if (/^file:/iu.test(candidate)) {
+    try {
+      const parsed = new URL(candidate)
+      parsed.search = ''
+      parsed.hash = ''
+      filePath = fileURLToPath(parsed)
+    } catch {
+      throw new Error(`file:// 链接格式不正确：${candidate}`)
+    }
+  } else if (isAbsolute(candidate)) {
+    filePath = candidate
+  } else {
+    if (!looksLikeUrl && localMediaType(candidate) !== undefined) {
+      throw new Error(`本地文件请提供绝对路径（例如 C:\\Videos\\demo.mp4，或 file:///C:/Videos/demo.mp4）：${candidate}`)
+    }
+    return undefined
+  }
+  let fileStat
+  try {
+    fileStat = await stat(filePath)
+  } catch {
+    throw new Error(`找不到本地文件：${filePath}`)
+  }
+  if (!fileStat.isFile()) {
+    throw new Error(`这不是一个文件（请提供本地视频或音频文件的路径）：${filePath}`)
+  }
+  const type = localMediaType(filePath)
+  if (type === undefined) {
+    const extension = extname(filePath) || '（无扩展名）'
+    throw new Error(
+      `不支持的本地媒体类型 ${extension}。支持的视频：${[...DIRECT_VIDEO_EXTENSIONS].join(' / ')}；` +
+        `支持的音频：${[...DIRECT_AUDIO_EXTENSIONS].join(' / ')}`,
+    )
+  }
+  const canonical = pathToFileURL(filePath).href
+  return {
+    platform: 'local',
+    type,
+    id: basename(filePath),
+    url: canonical,
+    resolvedUrl: canonical,
+    sourceUrl: raw,
+    localPath: filePath,
+    bytes: fileStat.size,
+  }
+}
+
 /** Follow one or more redirects without downloading the destination page. */
 async function resolveRedirect(url, signal, trace) {
   let current = url
@@ -237,7 +322,10 @@ export async function resolveTarget(text, signal) {
  */
 export async function resolveTargetDetailed(text, signal, { trace = [] } = {}) {
   const raw = String(text ?? '').trim()
-  if (raw.length === 0) throw new Error('请提供一个视频链接、BV 号、抖音分享文案或 YouTube 链接')
+  if (raw.length === 0) throw new Error('请提供一个视频链接、BV 号、抖音分享文案、YouTube 链接或本地视频/音频文件的绝对路径')
+
+  const localTarget = await resolveLocalTarget(raw)
+  if (localTarget !== undefined) return localTarget
 
   const bv = raw.match(/BV[0-9A-Za-z]{10}/)
   if (bv !== null && !/https?:\/\//u.test(raw)) {
@@ -1507,10 +1595,39 @@ async function loadDirect(target, options, signal, notes) {
   }
 }
 
+/** Metadata for a local video/audio file; duration is probed by ffprobe later. */
+function loadLocal(target) {
+  const filePath = target.localPath ?? fileURLToPath(target.url)
+  const type = target.type === 'audio' ? 'audio' : 'video'
+  return {
+    platform: 'local',
+    type,
+    id: target.id ?? basename(filePath),
+    url: target.url,
+    title: basename(filePath) || '本地媒体',
+    author: '',
+    authorId: '',
+    duration: 0,
+    publishedAt: '',
+    description: '',
+    tags: [],
+    stats: { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, coins: 0, danmaku: 0 },
+    comments: [],
+    danmaku: [],
+    subtitle: '',
+    frames: [],
+    notes: [],
+    music: '',
+    videoUrl: filePath,
+    videoHeaders: {},
+  }
+}
+
 async function loadTargetInfo(target, options, signal, notes) {
   if (target.platform === 'bilibili') return loadBilibili(target, options, signal, notes)
   if (target.platform === 'douyin') return loadDouyin(target, options, signal, notes)
   if (target.platform === 'youtube') return loadYoutubeInfo(target, options, signal, notes)
+  if (target.platform === 'local') return loadLocal(target)
   if (target.platform === 'direct') return loadDirect(target, options, signal, notes)
   return loadGeneric(target, options, signal, notes)
 }
@@ -1792,17 +1909,7 @@ async function extractAudioChunk(videoUrl, headers, from, seconds, { signal, ffm
         '-hide_banner',
         '-v',
         'error',
-        '-rw_timeout',
-        '30000000',
-        '-reconnect',
-        '1',
-        '-reconnect_streamed',
-        '1',
-        '-reconnect_delay_max',
-        '3',
-        ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
-        '-headers',
-        headerString(headers),
+        ...networkInputArgs(videoUrl, headers, proxy),
         '-ss',
         from.toFixed(2),
         '-t',
@@ -1920,9 +2027,14 @@ async function ffprobeDuration(url, headers, ffmpegPath, signal, timeoutMs = 200
     [
       '-v',
       'error',
-      ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
-      '-headers',
-      headerString(headers),
+      ...(/^https?:\/\//iu.test(url)
+        ? [
+            ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
+            ...(headers !== null && typeof headers === 'object' && Object.keys(headers).length > 0
+              ? ['-headers', headerString(headers)]
+              : []),
+          ]
+        : []),
       '-show_entries',
       'format=duration',
       '-of',
@@ -2242,17 +2354,7 @@ export async function extractFrames(
           '-hide_banner',
           '-v',
           'error',
-          '-rw_timeout',
-          '30000000',
-          '-reconnect',
-          '1',
-          '-reconnect_streamed',
-          '1',
-          '-reconnect_delay_max',
-          '3',
-          ...(typeof proxy === 'string' && proxy !== '' ? ['-http_proxy', proxy] : []),
-          '-headers',
-          headerString(headers),
+          ...networkInputArgs(videoUrl, headers, proxy),
           '-ss',
           String(Math.max(0, task.time).toFixed(2)),
           '-i',
@@ -2476,6 +2578,7 @@ function platformLabel(platform) {
   if (platform === 'bilibili') return 'B站'
   if (platform === 'douyin') return '抖音'
   if (platform === 'youtube') return 'YouTube'
+  if (platform === 'local') return '本地'
   if (platform === 'direct') return '直链'
   if (platform === 'generic') return '网页'
   return platform

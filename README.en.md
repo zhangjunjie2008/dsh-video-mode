@@ -6,7 +6,7 @@ A DeepSeek Harness **video mode** plugin: turn a pasted video link into an agent
 
 It adds a **Video mode** to DSH's mode selector. Only agents using that mode get the `watch_video` and `video_notes` tools; standard mode does not pay the image/tool token cost.
 
-**Supported platforms**: Bilibili, Douyin (videos / image posts), **YouTube** (watch, youtu.be, Shorts, live, embed), and direct video/audio URLs. Other web pages currently return title and description only. The top of **Settings → Video mode** shows the same platform list and account notes; YouTube needs no sign-in, while Bilibili / Douyin sign-in improves success for restricted content.
+**Supported platforms**: Bilibili, Douyin (videos / image posts), **YouTube** (watch, youtu.be, Shorts, live, embed), direct video/audio URLs, and **local video/audio files** (absolute path or `file:///` link). Other web pages currently return title and description only. The top of **Settings → Video mode** shows the same platform list and account notes; YouTube and local files need no sign-in, while Bilibili / Douyin sign-in improves success for restricted content.
 
 > This is an unofficial community plugin, not affiliated with or endorsed by DeepSeek, Bilibili, Douyin, or their affiliates.
 
@@ -23,13 +23,13 @@ Plenty of plugins summarize videos or turn them into notes. dsh-video-mode goes 
 3. **Do and verify** — ask the agent to “do it like that video”; it reads the saved plan back, drives browser, desktop and file tools step by step, and records what passed.
 4. **Keep the record** — notes, steps, timestamps and verification results stay in a local video library that survives sessions and can be exported.
 
-It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, and direct video URLs**, and uses DSH's official speech-recognition service for optional narration transcripts.
+It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct video URLs, and local media files**, and uses DSH's official speech-recognition service for optional narration transcripts.
 
 ## Features
 
 ### Watch videos
 
-- Bilibili and Douyin videos, Douyin image posts, **YouTube videos** (watch, youtu.be, Shorts, live, embed) and direct video/audio URLs. Other sites keep the generic page-metadata fallback.
+- Bilibili and Douyin videos, Douyin image posts, **YouTube videos** (watch, youtu.be, Shorts, live, embed), direct video/audio URLs and **local video/audio files**. Other sites keep the generic page-metadata fallback.
 - Reads titles, authors, durations, descriptions, stats, hot comments, subtitles, and danmaku when the platform makes them available. For YouTube it reads title, channel, duration, publish date, description, tags, views/likes/comments count and captions (no hot comments or danmaku).
 - Samples real frames in chronological order for vision-capable models, at up to 1600px wide. Standard and Dense passes now return **overview contact sheets** by default: every 6 frames are tiled into one 2×3 sheet (about 800px cells, row-major, order in `sheets[].labels`). Covers the whole timeline at roughly 1/6 of the image tokens; pass `contactSheet:false` to return individual high-resolution frames.
 - Normal viewing stays paginated. Tutorials can use `fullStudy: true` to cover the whole video in one call, returning roughly 90–120 frames (fewer for short clips; about 15–20 overview sheets).
@@ -50,6 +50,15 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, and di
 - Proxy: the **Windows system proxy** is detected automatically and used for YouTube pages, captions and ffmpeg streams; you can also set `DSH_VIDEO_MODE_PROXY` (standard `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` variables are honoured too). Only HTTP/HTTPS proxies are supported; if your proxy is SOCKS-only, enable its HTTP mixed port. When YouTube is unreachable the error says so and suggests checking the network/proxy — it never invents content.
 - Limits: YouTube hot comments/danmaku are not read; videos requiring sign-in, age verification, membership or region access may return only metadata or fail clearly. The plugin does not bypass YouTube restrictions. YouTube endpoints change; the bundled yt-dlp is pinned, so point `DSH_VIDEO_MODE_YTDLP` at a newer version or update the plugin.
 - Privacy: YouTube features contact `youtube.com`, `googlevideo.com`, `ytimg.com` and related third-party hosts directly; your proxy/VPN rules apply. The bundled yt-dlp is third-party software under the Unlicense (see `THIRD_PARTY_NOTICES.md`).
+
+### Local video / audio files
+
+- Pass the **absolute path** of a local video or audio file to `watch_video`, for example `C:\Videos\demo.mp4`, `/home/me/demo.mkv`, or a `file:///C:/Videos/demo.mp4` / `file:///home/me/demo.mkv` link; quoted paths work too. **Relative paths are not supported** — provide an absolute path. A missing path, a directory, or an unsupported extension produces a clear error.
+- Supported extensions: video `mp4 / m4v / webm / mov / mkv / avi / flv / m3u8 / ts / wmv / mpg / mpeg / 3gp`; audio `mp3 / m4a / wav / aac / flac / ogg / opus / wma / aiff / aif / m4b / amr / ac3`. Actual decoding depends on the local FFmpeg/ffprobe build.
+- Local files use the same full workflow: `probeOnly` (ffprobe duration + cost estimate), long-video confirmation, `textOnly` (usually empty because local files have no subtitles), Standard/Dense 6-frame overview sheets, normal per-frame paging, Efficient dedup, on-demand `video_notes(action="evidence")`, video-library storage, `search`, `read`, execution plans and progress checks.
+- Audio-only files are handled as `audio`: there are no frames, so narration transcription (with a configured and ready speech provider) is the main content channel; visual modes (`fullStudy`/`denseStudy`) do not apply.
+- Probing, frame extraction, contact sheets, caching and search stay on this machine; **the original file is never moved, modified or copied into the video library** — only frame images, transcripts and notes are stored. When narration transcription is enabled with a cloud speech provider, audio chunks are sent to that provider under its billing/privacy rules; without transcription, no audio is uploaded.
+- On-demand evidence reuses cached frames first. Keep the source file in place if you may need to extract uncached timestamps later; if it is moved or deleted, cached frames, transcripts and notes remain readable but new timestamps cannot be extracted.
 
 ### Search, evidence, and cross-video comparison
 
@@ -92,7 +101,7 @@ Requires DSH `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`).
 Use the DSH CLI to install the prebuilt package:
 
 ```sh
-dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.18.2/dsh-video-mode-1.18.2.tgz
+dsh plugin --profile <your-profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.19.0/dsh-video-mode-1.19.0.tgz
 ```
 
 Once the plugin is listed in the market, you can also search for `dsh-video-mode` in the DSH plugin market.
@@ -149,7 +158,7 @@ Auto peak/off-peak windows and preset rates are resolved on each probe. The sett
 ## Quick start
 
 1. Switch to Video mode.
-2. Paste a video link or a Douyin share message.
+2. Paste a video link or a Douyin share message; for local video/audio give the absolute path (for example `C:\Videos\demo.mp4`) or a `file:///` link.
 3. To check length and cost first, ask:
 
    > Tell me how long this video is, how many frames a full pass would use, and how many minutes of audio would be transcribed before I decide whether to parse it.
@@ -230,7 +239,7 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - Account cookies are stored through DSH's credential store (records `dsh-video-mode/bilibili` and `dsh-video-mode/douyin`), not in settings files, notes, or logs.
 - Browser-assisted Douyin sign-in launches a separate browser window with a temporary profile, reads the resulting cookies over loopback CDP, then closes and removes the temporary profile. CAPTCHAs, 2FA, and account actions stay with the user.
 - Frames, audio, images, transcripts, and notes remain local in the video library, by default `~/.dsh/video-library`.
-- Video features contact Bilibili, Douyin, YouTube, direct media hosts, and other third-party servers as needed. YouTube is accessed through the bundled yt-dlp or native page requests. Transcription sends audio chunks to the configured speech provider; that provider's own terms and billing apply.
+- Video features contact Bilibili, Douyin, YouTube, direct media hosts, and other third-party servers as needed. YouTube is accessed through the bundled yt-dlp or native page requests. Local files are read and decoded only on this machine and the original file is never uploaded (only when transcription is enabled with a cloud speech provider are audio chunks sent to that provider; its own terms and billing apply).
 - Tutorial execution uses whichever file, shell, browser, or desktop tools are installed in DSH, with the permissions those tools already have.
 
 ## Limitations and safety
@@ -242,6 +251,7 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 - Some Douyin media URLs return 403 because of login state, platform restrictions, or hotlink protection. The plugin tries fallback playback URLs and reports failure clearly; it does not bypass restrictions or invent unseen content.
 - Dedicated API adapters for n8n, Dify, Coze, and similar workflow platforms are not included; those tasks use general browser, CLI, or import-file workflows.
 - YouTube hot comments/danmaku are not read; videos requiring sign-in, age verification, membership or region access may return only metadata or fail clearly (restrictions are not bypassed). YouTube endpoints change and the bundled yt-dlp may become stale — point `DSH_VIDEO_MODE_YTDLP` at a newer version. Without a speech provider, `transcribe` reports that transcription did not complete and how to enable one.
+- Local files require an absolute path and an extension from the supported list, plus FFmpeg/ffprobe on `PATH` for duration probing and frame extraction. Audio-only local files need a speech provider for transcription; without one they return metadata and duration only.
 - Developed and verified mainly on **Windows with DSH 0.4.0-rc.1 / rc.2**. macOS/Linux path and browser candidates exist in code but are not fully tested.
 - Agent Desktop works at standard user privileges for ordinary windows; administrator is only needed when the target app itself runs elevated (do not mix privilege levels). If the executable sits in a workspace folder marked low integrity by a sandbox, Windows starts it at low integrity and creating `%ProgramData%\agent-desktop\<SID>\interaction.lock` fails with `lease_directory_untrusted` / access denied; put it in a normal user directory such as `%USERPROFILE%\.dsh\agent-desktop\` and fully restart DSH. The plugin isolates its state under `~/.dsh-agent-desktop` by default (override with `AGENT_DESKTOP_HOME`), avoiding `~/.agent-desktop` ACLs added by other tools (for example sandboxes) that cause `private file DACL grants an untrusted principal`. The settings snapshot test prefers a window other than DSH itself, so DSH's own Electron accessibility tree cannot make a working install look broken.
 
@@ -253,7 +263,7 @@ There are no runtime JS dependencies to install. The test suite uses only Node b
 npm test
 ```
 
-Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates (including sheet accounting), duration probing and long-video confirmation, structured tutorial progress, local command discovery, client-side paste conversion and the parse-level menu, cross-video search and jump links, contact sheets (real FFmpeg tiling, reuse, and failure fallback), cached evidence, text-only rendering and overview-sheet rendering, YouTube URL recognition, caption parsing (XML/JSON3/VTT), yt-dlp format/caption selection and the presence of the bundled binaries.
+Coverage includes library path validation/migration, settings validation and parse levels, paginated, full-study, and dense-segment planning, cost and token estimates (including sheet accounting), duration probing and long-video confirmation, structured tutorial progress, local command discovery, client-side paste conversion and the parse-level menu, cross-video search and jump links, contact sheets (real FFmpeg tiling, reuse, and failure fallback), cached evidence, text-only rendering and overview-sheet rendering, YouTube URL recognition, caption parsing (XML/JSON3/VTT), yt-dlp format/caption selection and the presence of the bundled binaries, plus local file path/URL resolution and rejection of missing/unsupported/relative paths.
 
 ## License
 
