@@ -18,9 +18,9 @@ import https from 'node:https'
 import tls from 'node:tls'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, delimiter, isAbsolute, join } from 'node:path'
+import { basename, dirname, delimiter, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
@@ -445,6 +445,72 @@ export function resolveYtDlp() {
   return { available: false, command: 'yt-dlp', source: 'configuration', bundled: false }
 }
 
+/**
+ * Shared yt-dlp process runner with:
+ * - UTF-8 stdio env + managed per-run temp dirs (PyInstaller unpacks reliably);
+ * - one automatic retry inside a writable fallback directory when PyInstaller
+ *   reports `Could not create temporary directory` (sandbox / AV policies);
+ * - deterministic cleanup of temporary directories afterwards.
+ */
+async function runYtDlpManaged(runner, runnerArgs, {
+  timeoutMs,
+  signal,
+  maxBuffer,
+  fallbackDir,
+  extraEnv,
+  formatError,
+}) {
+  const tempDirs = []
+  try {
+    const runOnce = (tempDir) =>
+      new Promise((resolvePromise, rejectPromise) => {
+        execFile(
+          runner,
+          runnerArgs,
+          {
+            encoding: 'buffer',
+            maxBuffer,
+            timeout: timeoutMs,
+            windowsHide: true,
+            signal,
+            env: {
+              ...process.env,
+              TMP: tempDir,
+              TEMP: tempDir,
+              TMPDIR: tempDir,
+              PYTHONUTF8: '1',
+              PYTHONIOENCODING: 'utf-8',
+              NO_COLOR: '1',
+              ...(extraEnv ?? {}),
+            },
+          },
+          (error, out, err) => {
+            const stdout = Buffer.isBuffer(out) ? out.toString('utf8') : String(out ?? '')
+            const stderr = Buffer.isBuffer(err) ? err.toString('utf8') : String(err ?? '')
+            if (error !== null) {
+              rejectPromise(formatError(error, stderr))
+              return
+            }
+            resolvePromise({ stdout, stderr })
+          },
+        )
+      })
+    const firstTempDir = await mkdtemp(join(tmpdir(), 'dsh-ytdlp-tmp-'))
+    tempDirs.push(firstTempDir)
+    try {
+      return await runOnce(firstTempDir)
+    } catch (firstError) {
+      if (!/Could not create temporary directory/iu.test(String(firstError?.message ?? firstError))) throw firstError
+      const dir = fallbackDir && fallbackDir !== '' ? fallbackDir : process.cwd()
+      const fallbackTempDir = await mkdtemp(join(dir, '.dsh-ytdlp-tmp-'))
+      tempDirs.push(fallbackTempDir)
+      return await runOnce(fallbackTempDir)
+    }
+  } finally {
+    for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 /** Run `yt-dlp -J` for one video and parse its JSON. */
 export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } = {}) {
   const ytdlp = resolveYtDlp()
@@ -452,6 +518,8 @@ export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } =
   const args = [
     '-J',
     '--ignore-config',
+    '--encoding',
+    'utf-8',
     '--no-playlist',
     '--no-warnings',
     '--no-progress',
@@ -464,21 +532,11 @@ export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } =
   ]
   const runner = ytdlp.pythonLauncher ?? ytdlp.command
   const runnerArgs = ytdlp.pythonLauncher === undefined ? args : [ytdlp.command, ...args]
-  return new Promise((resolve, reject) => {
-    execFile(
-      runner,
-      runnerArgs,
-      {
-        encoding: 'buffer',
-        maxBuffer: YTDLP_MAX_BUFFER,
-        timeout: timeoutMs,
-        windowsHide: true,
-        signal,
-        env: { ...process.env, NO_COLOR: '1', PYTHONIOENCODING: 'utf-8' },
-      },
-      (error, stdout, stderr) => {
-        const errText = Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? '')
-        if (error !== null) {
+  return runYtDlpManaged(runner, runnerArgs, {
+    timeoutMs,
+    signal,
+    maxBuffer: YTDLP_MAX_BUFFER,
+    formatError: (error, errText) => {
           const lastLine = errText
             .split(/\r?\n/u)
             .map((line) => line.trim())
@@ -490,9 +548,10 @@ export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } =
                 ? `yt-dlp 运行超时（${Math.round(timeoutMs / 1000)} 秒）`
                 : 'yt-dlp 已取消'
               : lastLine || truncate(error.message, 200)
-          reject(new Error(message))
-          return
-        }
+      return new Error(message)
+    },
+  }).then(({ stdout, stderr }) => new Promise((resolve, reject) => {
+        const errText = String(stderr ?? '')
         const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '')
         let parsed
         try {
@@ -511,9 +570,7 @@ export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } =
           }
         }
         resolve(parsed)
-      },
-    )
-  })
+  }))
 }
 
 /* -------------------------------------------------------------- yt-dlp shape */
@@ -1318,6 +1375,63 @@ export function buildDownloadFormatSelector(quality, audioOnly = false) {
 }
 
 /**
+ * Progressive (single-file, video+audio) selector that needs NO FFmpeg merge.
+ * Used when FFmpeg is missing on the user's machine so downloads still succeed.
+ */
+export function buildProgressiveDownloadFormatSelector(quality) {
+  const normalized = normalizeDownloadQuality(quality)
+  const height = DOWNLOAD_QUALITIES[normalized]
+  if (height === 0) return 'b[ext=mp4]/b'
+  const h = `[height<=${height}]`
+  return `b${h}[ext=mp4]/b${h}/b[ext=mp4]/b`
+}
+
+/** Check whether FFmpeg can be executed on this machine. */
+export function hasFfmpeg(ffmpegPath = 'ffmpeg', signal) {
+  const command =
+    typeof ffmpegPath === 'string' && ffmpegPath.trim() !== '' ? ffmpegPath.trim() : 'ffmpeg'
+  return new Promise((resolve) => {
+    let child
+    try {
+      child = execFile(
+        command,
+        ['-version'],
+        { timeout: 5000, windowsHide: true, ...(signal === undefined ? {} : { signal }) },
+        (error) => resolve(error === null),
+      )
+    } catch {
+      resolve(false)
+      return
+    }
+    child.on?.('error', () => resolve(false))
+  })
+}
+
+/** Loopback and private-LAN hosts should never be routed through an HTTP proxy. */
+export function isLocalNetworkUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl ?? ''))
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, '')
+    if (host === 'localhost' || host.endsWith('.local') || host === '::1') return true
+    const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/u)
+    if (m !== null) {
+      const [a, b] = m.slice(1).map(Number)
+      return (
+        a === 10 ||
+        a === 127 ||
+        a === 0 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+      )
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+/**
  * Convert a raw Cookie header into Netscape cookie-file format for yt-dlp.
  * Returns undefined for unsupported platforms or empty headers.
  */
@@ -1368,6 +1482,12 @@ export async function downloadMediaWithYtDlp(
   if (!ytdlp.available) throw new Error('没有找到可用的 yt-dlp，无法下载（请检查插件安装或 DSH_VIDEO_MODE_YTDLP）')
   const normalizedQuality = normalizeDownloadQuality(quality)
   const activeProxy = proxy === undefined ? resolveYoutubeProxy() : proxy
+  const ffmpegReady = await hasFfmpeg(ffmpegPath, signal)
+  if (audioOnly && !ffmpegReady) {
+    throw new Error(
+      '只下载音频并转成 MP3 需要本机安装 FFmpeg（未检测到 FFmpeg 可执行文件）。请安装 FFmpeg 并加入 PATH 后重试，或改用普通视频下载（audioOnly:false）。',
+    )
+  }
   let cookieDir
   try {
     let cookieFile
@@ -1381,8 +1501,19 @@ export async function downloadMediaWithYtDlp(
       typeof ffmpegPath === 'string' && ffmpegPath !== '' && ffmpegPath !== 'ffmpeg' && ffmpegPath !== 'ffmpeg.exe'
         ? ffmpegPath
         : undefined
+    const localTarget = isLocalNetworkUrl(url)
+    // Domestic platforms (Bilibili / Douyin) connect directly by default unless
+    // the user explicitly sets DSH_VIDEO_MODE_PROXY (avoids foreign proxy geo-blocks
+    // and wasting proxy bandwidth on large domestic video files).
+    const explicitProxyEnv = String(process.env.DSH_VIDEO_MODE_PROXY ?? '').trim() !== ''
+    const domesticDirect =
+      !localTarget && (platform === 'bilibili' || platform === 'douyin') && !explicitProxyEnv
+    const startedAt = Date.now()
+    const existingBefore = new Set(await readdir(directory).catch(() => []))
     const args = [
       '--ignore-config',
+      '--encoding',
+      'utf-8',
       '--no-playlist',
       '--no-warnings',
       '--no-progress',
@@ -1395,16 +1526,26 @@ export async function downloadMediaWithYtDlp(
       'after_move:filepath',
       '--print',
       'filename',
-      ...(audioOnly ? ['-x', '--audio-format', 'mp3', '--audio-quality', '0'] : ['--merge-output-format', 'mp4']),
+      ...(audioOnly
+        ? ['-x', '--audio-format', 'mp3', '--audio-quality', '0']
+        : ffmpegReady
+          ? ['--merge-output-format', 'mp4']
+          : []),
       '-f',
-      buildDownloadFormatSelector(normalizedQuality, audioOnly === true),
+      audioOnly || ffmpegReady
+        ? buildDownloadFormatSelector(normalizedQuality, audioOnly === true)
+        : buildProgressiveDownloadFormatSelector(normalizedQuality),
       '--socket-timeout',
       '30',
       '--retries',
       '3',
       '--fragment-retries',
       '3',
-      ...(typeof activeProxy === 'string' && activeProxy !== '' ? ['--proxy', activeProxy] : []),
+      ...(localTarget || domesticDirect
+        ? ['--proxy', '']
+        : typeof activeProxy === 'string' && activeProxy !== ''
+          ? ['--proxy', activeProxy]
+          : []),
       ...(cookieFile === undefined ? [] : ['--cookies', cookieFile]),
       ...(ffmpegLocation === undefined ? [] : ['--ffmpeg-location', ffmpegLocation]),
       '--',
@@ -1412,37 +1553,44 @@ export async function downloadMediaWithYtDlp(
     ]
     const runner = ytdlp.pythonLauncher ?? ytdlp.command
     const runnerArgs = ytdlp.pythonLauncher === undefined ? args : [ytdlp.command, ...args]
-    const stdout = await new Promise((resolve, reject) => {
-      execFile(
-        runner,
-        runnerArgs,
-        {
-          encoding: 'buffer',
-          maxBuffer: 16 * 1024 * 1024,
-          timeout: timeoutMs,
-          windowsHide: true,
-          signal,
-          env: { ...process.env, NO_COLOR: '1', PYTHONIOENCODING: 'utf-8' },
-        },
-        (error, out, err) => {
-          if (error !== null) {
-            const errText = Buffer.isBuffer(err) ? err.toString('utf8') : String(err ?? '')
-            const lines = errText
-              .split(/\r?\n/u)
-              .map((line) => line.trim())
-              .filter((line) => line !== '' && !/^Deprecated Feature:/iu.test(line) && !/^Please remove them/iu.test(line) && !/^See\s+https:\/\/github\.com\/yt-dlp/iu.test(line))
-            const message = signal?.aborted
-              ? '下载已取消'
-              : error.killed
-                ? 'yt-dlp 下载超时或已被终止（可重试或降低画质）'
-                : lines.at(-1) || truncate(error.message, 200)
-            reject(new Error(message))
-            return
-          }
-          resolve(Buffer.isBuffer(out) ? out.toString('utf8') : String(out ?? ''))
-        },
-      )
-    })
+    const extraEnv = localTarget
+      ? (() => {
+          const noProxyValue = [process.env.NO_PROXY, process.env.no_proxy, 'localhost,127.0.0.1,::1'].filter(Boolean).join(',')
+          return { NO_PROXY: noProxyValue, no_proxy: noProxyValue }
+        })()
+      : undefined
+    const formatError = (error, err) => {
+      const errText = String(err ?? '')
+      const lines = errText
+        .split(/\r?\n/u)
+        .map((line) => line.trim())
+        .filter((line) => line !== '' && !/^Deprecated Feature:/iu.test(line) && !/^Please remove them/iu.test(line) && !/^See\s+https:\/\/github\.com\/yt-dlp/iu.test(line))
+      const message = signal?.aborted
+        ? '下载已取消'
+        : error.killed
+          ? 'yt-dlp 下载超时或已被终止（可重试或降低画质）'
+          : lines.at(-1) || truncate(error.message, 200)
+      return new Error(message)
+    }
+    let stdout
+    try {
+      stdout = (await runYtDlpManaged(runner, runnerArgs, {
+        timeoutMs,
+        signal,
+        maxBuffer: 16 * 1024 * 1024,
+        fallbackDir: directory,
+        extraEnv,
+        formatError,
+      })).stdout
+    } catch (runError) {
+      const msg = String(runError?.message ?? runError)
+      if (!ffmpegReady && !audioOnly && /Requested format is not available/iu.test(msg)) {
+        throw new Error(
+          '这个视频源只提供分离的视频流和音频流，合并成带声音的视频需要本机安装 FFmpeg（未检测到 FFmpeg）。请先安装 FFmpeg（Windows 可运行 winget install Gyan.FFmpeg）并完整重启 DSH 后重试，或改用直链 MP4 下载。',
+        )
+      }
+      throw runError
+    }
     const lines = stdout
       .split(/\r?\n/u)
       .map((line) => line.trim())
@@ -1451,16 +1599,38 @@ export async function downloadMediaWithYtDlp(
     for (const line of [...lines].reverse()) {
       if (line.includes('\n') || line.includes('\r')) continue
       try {
-        if (existsSync(line)) {
-          const info = await stat(line)
+        const candidate = resolve(line)
+        if (existsSync(candidate)) {
+          const info = await stat(candidate)
           if (info.isFile()) {
-            finalPath = line
+            finalPath = candidate
             break
           }
         }
       } catch {
         /* keep looking for an existing output file */
       }
+    }
+    if (finalPath === undefined) {
+      // Fallback: locate newly created / freshly updated media file on disk.
+      // Protects against any stdout formatting or console-encoding surprises.
+      const names = await readdir(directory).catch(() => [])
+      const candidates = []
+      for (const name of names) {
+        if (name.startsWith('.') || /\.(?:part|ytdl|tmp|aria2)$/iu.test(name)) continue
+        const full = join(directory, name)
+        try {
+          const info = await stat(full)
+          if (!info.isFile() || info.size === 0) continue
+          if (!existingBefore.has(name) || info.mtimeMs >= startedAt - 5000) {
+            candidates.push({ full, mtime: info.mtimeMs })
+          }
+        } catch {
+          /* ignore files removed concurrently */
+        }
+      }
+      candidates.sort((a, b) => b.mtime - a.mtime)
+      if (candidates.length > 0) finalPath = candidates[0].full
     }
     if (finalPath === undefined) {
       throw new Error(`yt-dlp 已结束，但没有找到下载生成的文件（输出：${truncate(lines.at(-1) ?? '(无)', 160)}）`)

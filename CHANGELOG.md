@@ -1,33 +1,20 @@
 # Changelog
 
-## 1.20.5 — 2026-12-30
+## 1.21.0 — 2026-12-30
 
-- **Clear pre-restart message instead of silently opening the old system dialog**: when clicking the folder icon before the Host has been restarted (so `listDirectory` is not available on the running backend yet), the directory browser dialog now stays open and clearly tells the user to fully quit and reopen DSH, with an explicit optional **“使用系统文件夹选择器 / Use system folder picker”** button for temporary use. Previously it silently fell back to the system picker, which looked like the button ignored the current directory.
-- Verified end-to-end against a fresh 1.20.4+ Host instance (isolated profile and port): `downloadDir` loads in settings, folder icon opens `DirectoryPickerDialog` at the current directory, path Enter navigation, clicking subfolders, “选择此目录” filling the input and “保存下载目录” (`下载目录已更新` and auto-creating a missing folder on disk) all work.
-- Tests: **79 passing**.
-
-## 1.20.4 — 2026-12-30
-
-- **One folder icon: opens at the currently selected directory AND lets you choose a directory**: clicking the folder icon next to the **download directory** or **video library directory** input in Settings → Video mode now opens a new in-app **directory browser dialog positioned directly at the currently selected folder** (the path in the input if non-empty, otherwise the current effective folder). Inside the dialog you can:
-  - click subfolders to enter them, click Up / drive letters (`C:\`, `D:\`, … on Windows) / Home, or type an absolute path and press Enter;
-  - click **Select this folder** to fill the input (then Save / Switch / Migrate to apply), or Cancel;
-  - click **Open in file manager** to open that folder in the OS file manager (opens the folder only, reads no media).
-- Added a Host remote method `listDirectory(path)` (Typert `videoMode/listDirectory`, client descriptors 18 → 19) backed by the new pure module `dir-browser.js` — it works regardless of whether the Host picker backend is `native` or `browse`, lists only subfolders, sorts them and walks up to the nearest existing parent when a target path does not exist yet. When the Host has not been restarted yet (no `listDirectory` method), the dialog automatically falls back to DSH's system folder picker.
-- Saving a download directory still validates and creates the folder on disk. Pure-download behavior from 1.20.2 is unchanged.
-- Tests: **79 passing** (added `dir-browser.test.js`).
-
-## 1.20.3 — 2026-12-30
-
-- **Download folder icon jumps straight to the current directory**: on the “下载保存目录” (download directory) input in Settings → Video mode, there is now a **single folder icon** on the right (no second icon, no folder-picker dialog for download). Clicking that folder icon immediately opens the current effective download directory in the system file manager via DSH's `desktopFiles.open` — it jumps to the current directory directly and reads no media content. Changing the download directory is done by typing an absolute path and clicking “保存下载目录”.
-- The **视频库目录** (video library) input keeps its single folder-icon system chooser (the extra open-folder icon added in 1.20.2 was removed).
-- Saving a download directory now validates and creates the folder on disk (`prepareDownloadDirectory`), and clicking the download folder icon also ensures the current folder exists before opening it.
-- Tool result hint and persona text updated to say clicking the folder icon next to the download path opens the current directory. Tests: **77 passing**.
-
-## 1.20.2 — 2026-12-30
-
-- **Pure download: no probe, no reading**: when the user explicitly says “下载这个视频 / 只下载 / 帮我下载”, the agent no longer probes (`watch_video` with `probeOnly` — not even that) or reads any title, duration, description, captions, comments, frames or fees. It directly calls `download_video({url})`, and afterwards reports only the saved path, file name and size; it does not read, parse or otherwise touch the downloaded file. Only when the user sends a bare link without saying whether to parse or download does the agent probe first and let the user choose. The persona rules 1 and 14, both tool descriptions (`download_video`, `watch_video`) and the Chinese/English READMEs were updated to match.
-- **“Open current directory” button**: the video library directory and download directory rows in Settings → Video mode now have a second icon button (“打开当前目录 / Open current directory”). It uses DSH's built-in `desktopFiles.open` capability to open the currently saved folder directly in the system file manager — it only opens the folder and reads no media content; when the session is remote or lacks desktop-open permission a warning is shown and manual typing still works. The existing folder chooser button is unchanged.
-- New client test covers `openHostDirectory` (desktopFiles.open success, `remote:desktopFiles` fallback, error propagation, empty path and unavailable case). Tests: **77 passing**.
+- **Pure download (“下载这个视频 / 只下载 / 帮我下载”) — zero reading**: saying to download explicitly now skips `watch_video` (not even `probeOnly`) and reads no title, duration, description, captions, comments, frames or fees — the agent directly calls `download_video({url})` and afterwards only reports the saved path, file name and size, stopping until you explicitly ask to parse. Only a bare link with no stated intent triggers a `probeOnly` + choice between parse and download. Updated persona rules 1, 12 and 14, both tool descriptions, download result guidance and both READMEs.
+- **Single folder icon: opens at the currently selected directory AND lets you choose**:
+  - Clicking the folder icon on the video library or download directory row in Settings → Video mode opens an in-app directory browser dialog positioned at the currently selected directory (input path if present, otherwise the effective current folder).
+  - Navigate subfolders, Up / drive letters / Home, or type an absolute path and press Enter; click “选择此目录” to fill the input (then Save / Switch / Migrate), or click “在文件管理器中打开” to open that folder directly in the OS file manager (opens folder only, reads no media).
+  - Backed by a new Host remote `listDirectory` (`dir-browser.js`) that works in both native and browse picker modes, supports `~`, and walks up to the nearest existing parent when the target folder does not exist yet. New remote count: 19.
+  - If DSH has not been restarted yet (old backend lacks `listDirectory`), the dialog shows a clear restart prompt with an optional “使用系统文件夹选择器” button instead of silently opening a mismatched dialog.
+- **Download robustness for other users' machines (found in full E2E testing)**:
+  - **Chinese filename encoding**: pass `--encoding utf-8` and `PYTHONUTF8=1` so Chinese-titled Bilibili/Douyin filenames and yt-dlp JSON titles are read as UTF-8 instead of GBK mojibake (previously a downloaded Chinese-titled file could be misreported as missing). Also added a disk fallback scan for the newly created media file.
+  - **PyInstaller temp extraction resilience**: yt-dlp runs with a managed temporary directory and automatically retries once inside a writable folder (download dir / working dir) if extraction fails with `Could not create temporary directory` (sandbox/antivirus restrictions); all temp dirs and cookie files are cleaned up afterwards.
+  - **No-FFmpeg fallback & clear errors**: without FFmpeg, video downloads automatically use a progressive single-file selector (direct MP4 etc. work out of the box). When a source (such as YouTube) only offers separate audio/video streams or `audioOnly` MP3 needs FFmpeg, the tool reports a clear Chinese instruction to install FFmpeg instead of saving a silent video or raw format error.
+  - **Proxy handling**: loopback/private-LAN URLs (`127.0.0.1`, `localhost`, LAN IPs) always connect directly; Bilibili and Douyin downloads default to direct connection unless `DSH_VIDEO_MODE_PROXY` is explicitly set.
+- **Settings & safety**: saving a download directory validates and creates it on disk (`prepareDownloadDirectory` in `updateSettings`), same safety rules as the library directory.
+- **Verification**: 81 unit tests passing (`npm test`), plus 23 end-to-end tool checks (real YouTube MP4/MP3 downloads, local HTTP MP4 download, no-FFmpeg branches, local video/audio probe & fullStudy, notes/execution steps/progress/search/evidence/export, settings safety, zero library writes during download, zero temp leftovers), real Bilibili Chinese-title download and `ytDlpJson` encoding checks, and isolated real DSH Host UI verification.
 
 ## 1.20.1 — 2026-12-30
 

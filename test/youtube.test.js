@@ -1,10 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   buildDownloadFormatSelector,
+  buildProgressiveDownloadFormatSelector,
   cookieHeaderToNetscape,
+  hasFfmpeg,
+  isLocalNetworkUrl,
   mergeCaptionChunks,
   normalizeDownloadQuality,
   parseCaptionBody,
@@ -202,6 +207,35 @@ test('download quality and yt-dlp format selector', () => {
   assert.doesNotMatch(best, /height<=/u)
   assert.match(best, /avc1/u)
   assert.equal(buildDownloadFormatSelector('1080p', true), 'ba[ext=m4a]/ba/b')
+  const progressive720 = buildProgressiveDownloadFormatSelector('720p')
+  assert.doesNotMatch(progressive720, /\+/u)
+  assert.match(progressive720, /\[height<=720\]/u)
+  assert.doesNotMatch(buildProgressiveDownloadFormatSelector('best'), /height<=/u)
+  assert.throws(() => buildProgressiveDownloadFormatSelector('999p'), /下载画质/u)
+})
+
+test('hasFfmpeg detects runnable executables and rejects missing ones without throwing', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-vm-ffmpeg-check-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  if (process.platform !== 'win32') {
+    const script = join(dir, 'ffmpeg-stub.sh')
+    await writeFile(script, '#!/bin/sh\nexit 0\n', 'utf8')
+    await chmod(script, 0o755)
+    assert.equal(await hasFfmpeg(script), true)
+  } else {
+    assert.equal(await hasFfmpeg('ffmpeg'), true)
+  }
+  assert.equal(await hasFfmpeg(join(dir, 'missing-ffmpeg-binary-xyz')), false)
+  assert.equal(await hasFfmpeg(''), await hasFfmpeg('ffmpeg'))
+})
+
+test('isLocalNetworkUrl detects loopback and private LAN hosts only', () => {
+  for (const u of ['http://127.0.0.1:8080/a.mp4', 'http://localhost/a.mp4', 'http://[::1]:3000/v', 'https://192.168.1.10/v.mp4', 'http://10.0.0.5/a', 'http://172.20.1.1/a', 'http://nas.local/a.mp4']) {
+    assert.equal(isLocalNetworkUrl(u), true, u)
+  }
+  for (const u of ['https://www.youtube.com/watch?v=x', 'https://www.bilibili.com/video/BV1', 'http://172.32.0.1/a.mp4', 'http://8.8.8.8/a.mp4']) {
+    assert.equal(isLocalNetworkUrl(u), false, u)
+  }
 })
 
 test('Cookie headers convert to Netscape format for Bilibili and Douyin only', () => {

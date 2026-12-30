@@ -67,10 +67,10 @@
   - **解析视频**：调用 `watch_video` 抽帧/读取字幕/转写（按解析等级与设置），写入视频库或知识库，可能消耗模型 token 和语音费用；
   - **只下载**：调用 `download_video`，只把原文件保存到下载目录，**不读取内容、不抽帧、不转写、不解析，也不写入视频库或知识库**。
 - 用户没有明确选择之前，不会擅自解析或下载；用户只要求下载时不会解析，只要求解析时也不会擅自下载。
-- 工具：`download_video({url, quality?, audioOnly?})`。`quality` 默认 `1080p`，可选 `360p / 480p / 720p / 1080p / 1440p / 2160p / best`；`audioOnly:true` 时只下载音频并转换为 MP3（需要本机 FFmpeg）。支持 YouTube、B 站、抖音视频、直链音视频以及 yt-dlp 支持的站点；抖音图文笔记与本地文件不支持/不需要下载。B 站 / 抖音已配置 Cookie 时会生成临时 Cookie 文件交给 yt-dlp 使用，用完后立即删除。
+- 工具：`download_video({url, quality?, audioOnly?})`。`quality` 默认 `1080p`，可选 `360p / 480p / 720p / 1080p / 1440p / 2160p / best`；有 FFmpeg 时优先下载并合并最高到所选画质的 MP4（H.264 优先）；**没有安装 FFmpeg 时自动改下带声音的 single-file 渐进式格式**（直链 MP4 等单文件源可直接下载成功；若 YouTube 等源站只提供分离的音视频流导致无法免合并下载，会给出明确中文提示请先安装 FFmpeg，不会下出无声的哑巴视频）；`audioOnly:true` 时只下载音频并转换为 MP3（需要本机 FFmpeg，未检测到 FFmpeg 会在下载前明确提示）。本机/局域网地址（`127.0.0.1`、`localhost`、内网 IP）自动绕过系统代理直连。支持 YouTube、B 站、抖音视频、直链音视频以及 yt-dlp 支持的站点；抖音图文笔记与本地文件不支持/不需要下载。B 站 / 抖音已配置 Cookie 时会生成临时 Cookie 文件交给 yt-dlp 使用，用完后立即删除。
 - 下载完成后只向用户报告保存路径、文件名和大小；Agent 必须停止，**不会自动调用 `watch_video`、`read` 或其他工具访问下载文件的内容**。只有用户在对话里再次明确回复要求解析、播放或总结这个下载文件时，才会把它的本地路径交给 `watch_video`——到那时才会读取内容并写入视频库/知识库。
 - 下载目录在「设置 → 视频模式 → 下载设置」中修改：点击输入框右侧的**文件夹图标**会弹出一个目录选择窗口，**直接定位在当前选择的目录**（输入框已填路径就定位到该目录；为空则定位到当前生效的下载目录），可以在窗口里点子文件夹进入、点「上一级」/盘符返回、或输入绝对路径跳转，再点「选择此目录」填回输入框；窗口里也提供「在文件管理器中打开」按钮可直接在系统资源管理器中打开当前目录。点「选择此目录」后输入框已填好路径，再点「保存下载目录」生效（目录不存在时自动创建）。默认 `~/Downloads/dsh-video-mode`（Windows 通常是 `C:\\Users\\<用户名>\\Downloads\\dsh-video-mode`）。
-- 下载功能由插件内置的 yt-dlp 实现，不依赖浏览器扩展；代价是下载本身仍会通过网络访问对应视频站点（沿用相同的代理设置）。
+- 下载功能由插件内置的 yt-dlp 实现，不依赖浏览器扩展（默认下载路径下普通视频不强制需要 FFmpeg）；代价是下载本身仍会通过网络访问对应视频站点（沿用相同的代理设置）。
 
 ### 检索、证据与跨视频对比
 
@@ -125,7 +125,7 @@
 使用 DSH CLI 安装预构建包：
 
 ```sh
-dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.20.5/dsh-video-mode-1.20.5.tgz
+dsh plugin --profile <你的 profile> add https://github.com/zhangjunjie2008/dsh-video-mode/releases/download/v1.21.0/dsh-video-mode-1.21.0.tgz
 ```
 
 插件被市场收录后，也可以直接在 DSH 的插件市场搜索 `dsh-video-mode` 安装。

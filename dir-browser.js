@@ -12,11 +12,14 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 const MAX_DIRECTORIES = 500
+const MAX_WALK_UP = 64
 const DRIVE_PATTERN = /^[A-Za-z]:$/u
 
 function normalizeTarget(input) {
-  const raw = typeof input === 'string' ? input.trim() : ''
+  let raw = typeof input === 'string' ? input.trim() : ''
   if (raw === '') return resolve(homedir())
+  if (raw === '~') return resolve(homedir())
+  if (/^~[\\/]/u.test(raw)) raw = join(homedir(), raw.slice(2))
   const value = DRIVE_PATTERN.test(raw) ? `${raw}\\` : raw
   if (!isAbsolute(value)) throw new Error('请输入目录的绝对路径（例如 D:\\Videos）')
   return resolve(value)
@@ -47,6 +50,7 @@ export async function listHostDirectory(pathInput = '') {
   const requestedPath = normalizeTarget(pathInput)
   let current = requestedPath
   let missing = false
+  let walkUps = 0
 
   for (;;) {
     try {
@@ -57,7 +61,8 @@ export async function listHostDirectory(pathInput = '') {
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         missing = true
         const parent = dirname(current)
-        if (parent === current) {
+        walkUps += 1
+        if (parent === current || walkUps > MAX_WALK_UP) {
           throw new Error(`目录不存在或无法访问：${requestedPath}`)
         }
         current = parent

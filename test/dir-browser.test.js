@@ -38,5 +38,8 @@ test('listHostDirectory falls back to the nearest existing parent for a missing 
   assert.equal(home.ok, true)
   assert.equal(home.path, resolve(homedir()))
 
+  const tilde = await listHostDirectory('~')
+  assert.equal(tilde.path, resolve(homedir()))
+
   await assert.rejects(() => listHostDirectory('relative/not-absolute'), /绝对路径/u)
 })

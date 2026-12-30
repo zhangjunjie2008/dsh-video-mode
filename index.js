@@ -16,7 +16,7 @@ import {
   updateVideoStepProgress,
   listVideoLibrary,
   setLibraryRoot,
-} from './watch-core.js?v=1.20.5'
+} from './watch-core.js?v=1.21.0'
 import { exportNotesFile } from './notes-export.js'
 import { searchVideoLibrary } from './video-knowledge.js'
 import { downloadVideoMedia } from './video-download.js'
