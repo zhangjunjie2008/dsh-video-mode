@@ -9,6 +9,7 @@ import {
 } from '../index.js'
 
 const BV_URL = 'https://www.bilibili.com/video/BV1xx411c7mD'
+const BV_URL_2 = 'https://www.bilibili.com/video/BV2222222222'
 const YT_URL = 'https://www.youtube.com/watch?v=abc123xyz'
 
 function userMessage(text) {
@@ -29,12 +30,15 @@ function enterDecision(messages) {
   return { kind: 'enter', messages }
 }
 
-function makeDownloadSpy(result = { path: '/tmp/v.mp4', fileName: 'v.mp4', bytes: 1048576, directory: '/tmp' }) {
+const DEFAULT_RESULT = { path: '/tmp/v.mp4', fileName: 'v.mp4', bytes: 1048576, directory: '/tmp' }
+
+function makeDownloadSpy(impl = DEFAULT_RESULT) {
   const calls = []
   const fn = async (options) => {
     calls.push(options)
-    if (result instanceof Error) throw result
-    return result
+    if (impl instanceof Error) throw impl
+    if (typeof impl === 'function') return impl(options)
+    return impl
   }
   fn.calls = calls
   return fn
@@ -44,9 +48,9 @@ function depsFor(downloadVideoMedia, overrides = {}) {
   return {
     signal: new AbortController().signal,
     downloadVideoMedia,
-    downloadDir: '/tmp',
     ffmpegPath: 'ffmpeg',
-    cookies: undefined,
+    getSettings: () => ({ downloadDir: '/tmp' }),
+    getCookies: async () => undefined,
     ...overrides,
   }
 }
@@ -57,19 +61,36 @@ test('detectDownloadIntent accepts affirmative download imperatives', () => {
   }
 })
 
+test('detectDownloadIntent does not treat 非常/特别/分别 as negation', () => {
+  for (const text of ['非常想下载这个视频', '特别想下载', `分别下载 ${BV_URL} 和 ${YT_URL}`]) {
+    assert.equal(detectDownloadIntent(text), true, `should accept: ${text}`)
+  }
+})
+
 test('detectDownloadIntent rejects negation and question forms', () => {
   for (const text of [
     '不要下载，帮我解析',
     '别下载',
     '不用下载',
     '不下载',
+    '不能下载',
+    '无法下载',
+    '下载不了',
+    '禁止下载',
+    '不允许下载',
+    '不许下载',
     '这个视频能下载吗',
     '能不能下载',
     '是否可以下载',
     '怎么下载',
     '如何下载',
     '下载吗？',
-    '非下载',
+    "don't download",
+    'do not download',
+    "can't download",
+    'cannot download',
+    'no download',
+    'never download',
   ]) {
     assert.equal(detectDownloadIntent(text), false, `should reject: ${text}`)
   }
@@ -96,17 +117,14 @@ test('extractVideoUrls finds video URLs in plain text and structured reference b
     extractVideoUrls([{ type: 'text', text: `帮我下载 ${BV_URL} 谢谢` }]),
     [BV_URL],
   )
-  // Non-video URLs are ignored, video URLs are kept.
   assert.deepEqual(
     extractVideoUrls([{ type: 'text', text: `看 https://example.com/article 和 ${YT_URL}` }]),
     [YT_URL],
   )
-  // Input-trigger reference shape (client.js insertReference + serialize: ref => ref).
   assert.deepEqual(
     extractVideoUrls(referenceMessage('帮我下载', BV_URL).content),
     [BV_URL],
   )
-  // ACP resource_link shape.
   assert.deepEqual(
     extractVideoUrls([{ type: 'resource_link', uri: YT_URL, name: 'video' }]),
     [YT_URL],
@@ -120,8 +138,8 @@ test('runDownloadPreStep strips a text URL and downloads it on affirmative inten
 
   assert.equal(spy.calls.length, 1)
   assert.equal(spy.calls[0].url, BV_URL)
-  assert.ok(spy.calls[0].signal !== undefined)
   assert.equal(spy.calls[0].downloadDir, '/tmp')
+  assert.ok(spy.calls[0].signal !== undefined)
 
   const text = result.messages[0].content[0].text
   assert.ok(!text.includes(BV_URL), 'URL must be stripped from the model message')
@@ -178,7 +196,6 @@ test('runDownloadPreStep ignores injected context and only processes real user m
   const result = await runDownloadPreStep(decision, depsFor(spy))
   assert.equal(spy.calls.length, 1)
   assert.equal(spy.calls[0].url, BV_URL)
-  // The injected instruction message must be preserved untouched.
   assert.equal(result.messages[1].content[0].text, `下载 ${YT_URL}`)
 })
 
@@ -192,15 +209,98 @@ test('runDownloadPreStep skips work when the signal is already aborted', async (
   assert.equal(result, decision)
 })
 
-test('runDownloadPreStep turns a download failure into an error placeholder', async () => {
-  const spy = makeDownloadSpy(new Error('网络错误'))
+test('runDownloadPreStep never leaks the URL into the failure placeholder', async () => {
+  const spy = makeDownloadSpy(new Error(`这个 B 站链接里没有找到 BV 号或 av 号（最终链接：${BV_URL}）`))
   const decision = enterDecision([userMessage(`帮我下载 ${BV_URL}`)])
   const result = await runDownloadPreStep(decision, depsFor(spy))
   assert.equal(spy.calls.length, 1)
   const text = result.messages[0].content[0].text
+  assert.ok(!text.includes(BV_URL), 'error placeholder must not contain the URL')
+  assert.ok(!text.includes('bilibili.com'), 'error placeholder must not contain any URL host')
+  assert.match(text, /下载失败/u)
+})
+
+test('runDownloadPreStep downloads every URL in one message instead of dropping the rest', async () => {
+  const spy = makeDownloadSpy((options) => ({
+    path: `/tmp/${options.url.includes('bilibili') ? 'a' : 'b'}.mp4`,
+    fileName: `${options.url.includes('bilibili') ? 'a' : 'b'}.mp4`,
+    bytes: 1048576,
+    directory: '/tmp',
+  }))
+  const decision = enterDecision([userMessage(`下载 ${BV_URL} 和 ${YT_URL}`)])
+  const result = await runDownloadPreStep(decision, depsFor(spy))
+
+  assert.equal(spy.calls.length, 2)
+  assert.deepEqual(spy.calls.map((call) => call.url), [BV_URL, YT_URL])
+
+  const text = result.messages[0].content[0].text
+  assert.ok(!text.includes(BV_URL) && !text.includes(YT_URL), 'both URLs must be stripped')
+  assert.match(text, /a\.mp4/u)
+  assert.match(text, /b\.mp4/u)
+})
+
+test('runDownloadPreStep rewrites only the download message and preserves a neighbouring parse request', async () => {
+  const spy = makeDownloadSpy()
+  const decision = enterDecision([
+    userMessage(`下载 ${BV_URL}`),
+    userMessage(`解析 ${YT_URL}`),
+  ])
+  const result = await runDownloadPreStep(decision, depsFor(spy))
+
+  assert.equal(spy.calls.length, 1)
+  assert.equal(spy.calls[0].url, BV_URL)
+
+  // The download message is rewritten.
+  assert.ok(!result.messages[0].content[0].text.includes(BV_URL))
+  // The parse request is preserved verbatim.
+  assert.equal(result.messages[1].content[0].text, `解析 ${YT_URL}`)
+  assert.ok(result.messages[1].content[0].text.includes(YT_URL))
+})
+
+test('runDownloadPreStep defers settings/cookies resolution until a download actually matches', async () => {
+  let settingsCalls = 0
+  let cookieCalls = 0
+
+  // Non-download message: no settings/cookies read.
+  const noOpSpy = makeDownloadSpy()
+  await runDownloadPreStep(enterDecision([userMessage('帮我解析这个视频')]), depsFor(noOpSpy, {
+    getSettings: () => {
+      settingsCalls += 1
+      return { downloadDir: '/tmp' }
+    },
+    getCookies: async () => {
+      cookieCalls += 1
+      return undefined
+    },
+  }))
+  assert.equal(settingsCalls, 0)
+  assert.equal(cookieCalls, 0)
+  assert.equal(noOpSpy.calls.length, 0)
+
+  // Download message: settings/cookies resolved exactly once.
+  const spy = makeDownloadSpy()
+  await runDownloadPreStep(enterDecision([userMessage(`下载 ${BV_URL}`)]), depsFor(spy, {
+    getSettings: () => {
+      settingsCalls += 1
+      return { downloadDir: '/tmp' }
+    },
+    getCookies: async () => {
+      cookieCalls += 1
+      return { bilibili: 'SESSDATA=abc' }
+    },
+  }))
+  assert.equal(settingsCalls, 1)
+  assert.equal(cookieCalls, 1)
+  assert.deepEqual(spy.calls[0].cookies, { bilibili: 'SESSDATA=abc' })
+})
+
+test('runDownloadPreStep preserves non-URL instructions such as a target directory', async () => {
+  const spy = makeDownloadSpy()
+  const decision = enterDecision([userMessage(`帮我下载 ${BV_URL} 存到 D 盘`)])
+  const result = await runDownloadPreStep(decision, depsFor(spy))
+  const text = result.messages[0].content[0].text
   assert.ok(!text.includes(BV_URL))
-  assert.match(text, /下载未成功/u)
-  assert.match(text, /网络错误/u)
+  assert.match(text, /存到 D 盘/u)
 })
 
 test('apply registers the agent/pre-step hook without crashing other tool registration', () => {
@@ -257,7 +357,6 @@ test('apply does not require ctx.on when it is absent (existing minimal test ctx
       return undefined
     },
   }
-  // Should not throw even though ctx.on is missing.
   apply(ctx, {})
   assert.ok(tools.length >= 3)
 })

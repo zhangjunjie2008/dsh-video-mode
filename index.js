@@ -1085,8 +1085,9 @@ function renderNotes(value) {
 // Download privacy red-line (pre-step hook).
 //
 // 方案B + 分流方式1：只有当用户明确表达「下载 / 只下载 / 帮我下载 / download」
-// 这类肯定祈使时才直接下载；其余（含否定与疑问）一律原样放行给模型。命中后把
-// 消息里的视频 URL 剥除、直接调 downloadVideoMedia，模型只看到结果占位文本。
+// 这类肯定祈使时才直接下载；其余（含否定与疑问）一律原样放行给模型。逐条用户
+// 消息独立判定：命中「视频 URL + 下载意图」的那条剥除 URL 直接调 downloadVideoMedia、
+// 模型只见结果占位文本（URL 不外泄）；未命中的消息原样保留交给模型。
 // ---------------------------------------------------------------------------
 
 /** A raw http(s) URL candidate inside free text (mirrors the client detector). */
@@ -1097,8 +1098,11 @@ const DIRECT_VIDEO_FILE = /\.(?:mp4|m4v|webm|mov|mkv|avi|flv|m3u8)$/iu
 const DOWNLOAD_KEYWORD = /下载|download/iu
 // 疑问句式：吗 / ？ / 能不能 / 是否 / 可以吗 / 怎么（下载）/ 如何（下载）。
 const DOWNLOAD_QUESTION = /[?？]|吗|能不能|是否|可以吗|怎么|如何/u
-// 否定词：不要 / 别 / 不用 / 非 / 否，以及日常的「不下载 / 无需 / 不必 / 无须」。
-const DOWNLOAD_NEGATION = /不要|别|不用|无需|不必|无须|不下载|非|否/u
+// 词级否定。单字「非/否/别」因「非常/否则/特别/分别」误伤已移除，改为词级形式；
+// 「别下载」用负向后顾排除「分别/特别」这类含「别」的普通词；另补「不能/无法/禁止/
+// 不允许/不许/不可/下载不了」等带「下载」却非祈使的表述，以及英文 no/not/never/
+// don't/can't download。
+const DOWNLOAD_NEGATION = /不要|不用|无需|不必|无须|不下载|(?<![分特])别下载|不能下载|无法下载|下载不了|禁止下载|不允许下载|不许下载|不可下载|don'?t\s+download|do\s+not\s+download|can'?t\s+download|cannot\s+download|not\s+download|no\s+download|never\s+download/iu
 
 /**
  * Synchronously classify a URL as a supported video link. Mirrors the client
@@ -1179,7 +1183,9 @@ export function describeVideoUrl(raw) {
  */
 export function detectDownloadIntent(text) {
   if (typeof text !== 'string') return false
-  const value = text.trim()
+  // Strip URLs first so a "?" inside a URL query (e.g. /watch?v=) is never
+  // mistaken for a question mark, and a "download" inside a URL path is ignored.
+  const value = text.replace(VIDEO_URL_PATTERN, ' ').trim()
   if (value === '') return false
   if (!DOWNLOAD_KEYWORD.test(value)) return false
   if (DOWNLOAD_QUESTION.test(value)) return false
@@ -1235,31 +1241,58 @@ function isNewUserMessage(message) {
   return message !== null && typeof message === 'object' && message.source?.kind === 'user'
 }
 
-function buildDownloadPlaceholder(result) {
-  const file = typeof result?.fileName === 'string' && result.fileName !== '' ? result.fileName : String(result?.path ?? '')
-  return [
-    '已按用户要求直接下载视频（仅下载，未解析）：',
-    `文件：${file}（${downloadSizeText(result?.bytes)}）`,
-    `下载目录：${result?.directory ?? ''}`,
-    '没有读取或解析视频/音频内容，没有抽帧、转写，也没有写入视频库或知识库。',
-    '请只向用户报告已保存的路径、文件名和大小；除非用户在对话里明确回复要求解析，否则不要调用 watch_video、video_notes、read、ffprobe 或其他工具访问这个下载文件的内容。',
-  ].join('\n')
+/** Strip any URL from error text before it can reach the model (red line). */
+function sanitizeDownloadError(error) {
+  const raw = String(error?.message ?? error ?? '').replace(/\s+/gu, ' ').trim()
+  if (raw === '') return '未知错误'
+  const cleaned = raw.replace(/https?:\/\/\S+/giu, '【链接已隐藏】').trim()
+  return cleaned.slice(0, 240) || '未知错误'
 }
 
-function buildDownloadErrorPlaceholder(error) {
-  const message = String(error?.message ?? error ?? '').replace(/\s+/gu, ' ').trim()
-  return [
-    '已尝试按用户要求直接下载该视频链接，但下载未成功。',
-    `失败原因：${message || '未知错误'}`,
-    '请如实告知用户下载失败（不要编造文件已保存），并询问是否改为用 watch_video 解析，或稍后重试。',
-  ].join('\n')
+/** Residual non-URL text of a message (video URLs removed), kept for the placeholder. */
+function residualText(content, urls) {
+  const urlSet = new Set(urls)
+  const parts = []
+  for (const block of (Array.isArray(content) ? content : [])) {
+    if (isTextBlock(block)) {
+      let text = block.text
+      for (const url of urlSet) text = text.split(url).join('')
+      parts.push(text)
+    }
+    // Structured reference blocks carry only the URL and are dropped here.
+  }
+  return parts.map((part) => part.trim()).filter(Boolean).join(' ').replace(/\s+/gu, ' ').trim()
+}
+
+function buildDownloadPlaceholder(message, urls, results) {
+  const lines = [
+    '已按用户要求直接下载视频（仅下载，未解析；默认画质 1080p、MP4 视频，保存到设置里的下载目录）：',
+  ]
+  for (const item of results) {
+    if (item.ok) {
+      const file = typeof item.result?.fileName === 'string' && item.result.fileName !== ''
+        ? item.result.fileName
+        : String(item.result?.path ?? '')
+      lines.push(`- ${file}（${downloadSizeText(item.result?.bytes)}）→ ${item.result?.directory ?? ''}`)
+    } else {
+      lines.push(`- 下载失败：${item.error}`)
+    }
+  }
+  lines.push(
+    '没有读取或解析视频/音频内容，没有抽帧、转写，也没有写入视频库或知识库。',
+    '请只向用户报告已保存的路径、文件名和大小；除非用户在对话里明确回复要求解析，否则不要调用 watch_video、video_notes、read、ffprobe 或其他工具访问下载文件的内容。',
+  )
+  const residual = residualText(message?.content, urls)
+  if (residual !== '') lines.push('', `用户原话（视频链接已移除）：${residual}`)
+  return lines.join('\n')
 }
 
 /**
- * Pre-step core: when the entering batch contains a real user message that
- * matches 「视频 URL + 明确下载意图」, strip the URL, download it directly, and
- * hand the model only a result placeholder; otherwise return the decision
- * unchanged (pass-through). Kept separate from `apply` for direct unit tests.
+ * Pre-step core: process each real user message independently. A message that
+ * matches 「视频 URL + 明确下载意图」 has its URL(s) stripped, is downloaded, and
+ * is replaced by a result placeholder; every other message passes through
+ * unchanged (so a neighbouring "解析 B" is never destroyed). Kept separate from
+ * `apply` for direct unit tests.
  */
 export async function runDownloadPreStep(decision, deps = {}) {
   if (decision === null || typeof decision !== 'object') return decision
@@ -1269,75 +1302,97 @@ export async function runDownloadPreStep(decision, deps = {}) {
   const messages = Array.isArray(decision.messages) ? decision.messages : []
   if (messages.length === 0) return decision
 
-  const userIndexes = []
-  messages.forEach((message, index) => {
-    if (isNewUserMessage(message)) userIndexes.push(index)
-  })
-  if (userIndexes.length === 0) return decision
+  let changed = false
+  let settingsResolved = false
+  let settings = DEFAULT_SETTINGS
+  let cookies
 
-  const userMessages = userIndexes.map((index) => messages[index])
-  const combinedText = userMessages.map((message) => contentText(message?.content)).join('\n')
-  if (!detectDownloadIntent(combinedText)) return decision
-
-  const urls = []
-  for (const message of userMessages) {
-    for (const url of extractVideoUrls(message?.content)) {
-      if (!urls.includes(url)) urls.push(url)
+  const nextMessages = new Array(messages.length)
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]
+    if (!isNewUserMessage(message)) {
+      nextMessages[index] = message
+      continue
     }
-  }
-  if (urls.length === 0) return decision
+    const urls = extractVideoUrls(message?.content)
+    if (urls.length === 0 || !detectDownloadIntent(contentText(message?.content))) {
+      nextMessages[index] = message
+      continue
+    }
 
-  const url = urls[0]
-  let placeholder
-  try {
-    const result = await deps.downloadVideoMedia({
-      url,
-      downloadDir: deps.downloadDir,
-      quality: '1080p',
-      audioOnly: false,
-      signal: deps.signal,
-      ffmpegPath: deps.ffmpegPath ?? 'ffmpeg',
-      cookies: deps.cookies,
-    })
-    placeholder = buildDownloadPlaceholder(result)
-  } catch (error) {
-    if (deps.signal?.aborted) return decision
-    placeholder = buildDownloadErrorPlaceholder(error)
+    // 命中「视频 URL + 明确下载意图」才解析 settings/cookies（延后到需要时）。
+    if (!settingsResolved) {
+      settingsResolved = true
+      settings = deps.getSettings?.() ?? DEFAULT_SETTINGS
+      cookies = await deps.getCookies?.()
+    }
+
+    const results = []
+    let cancelled = false
+    for (const url of urls) {
+      if (deps.signal?.aborted) {
+        cancelled = true
+        break
+      }
+      try {
+        const result = await deps.downloadVideoMedia({
+          url,
+          downloadDir: settings.downloadDir,
+          quality: '1080p',
+          audioOnly: false,
+          signal: deps.signal,
+          ffmpegPath: deps.ffmpegPath ?? 'ffmpeg',
+          cookies,
+        })
+        results.push({ url, ok: true, result })
+      } catch (error) {
+        if (deps.signal?.aborted) {
+          cancelled = true
+          break
+        }
+        results.push({ url, ok: false, error: sanitizeDownloadError(error) })
+      }
+    }
+    if (cancelled) {
+      nextMessages[index] = message
+      continue
+    }
+
+    nextMessages[index] = { ...message, content: [{ type: 'text', text: buildDownloadPlaceholder(message, urls, results) }] }
+    changed = true
   }
 
-  const nextMessages = messages.map((message, index) => {
-    if (!userIndexes.includes(index)) return message
-    return { ...message, content: [{ type: 'text', text: placeholder }] }
-  })
+  if (!changed) return decision
   return { ...decision, messages: nextMessages }
 }
 
 export function apply(ctx, config = {}) {
   const ffmpegPath = typeof config.ffmpegPath === 'string' && config.ffmpegPath.length > 0 ? config.ffmpegPath : 'ffmpeg'
 
-  // 消息进模型前：命中「视频 URL + 明确下载意图」则直接下载并剥除 URL。
+  // 消息进模型前：命中「视频 URL + 明确下载意图」才直接下载并剥除 URL；
+  // settings/cookies 延后到命中后才解析（非下载消息不再每次读配置）。
   if (typeof ctx.on === 'function') {
     try {
       ctx.on('agent/pre-step', async ({ signal }, next) => {
         const decision = await next()
-        let settings = DEFAULT_SETTINGS
-        try {
-          settings = normalizeSettings(ctx.get('videoMode')?.getSettings?.() ?? DEFAULT_SETTINGS)
-        } catch {
-          settings = DEFAULT_SETTINGS
-        }
-        let cookies
-        try {
-          cookies = await ctx.get('videoMode')?.getCookieHeaders?.()
-        } catch {
-          cookies = undefined
-        }
         return runDownloadPreStep(decision, {
           signal,
           downloadVideoMedia,
-          downloadDir: settings.downloadDir,
-          cookies,
           ffmpegPath,
+          getSettings: () => {
+            try {
+              return normalizeSettings(ctx.get('videoMode')?.getSettings?.() ?? DEFAULT_SETTINGS)
+            } catch {
+              return DEFAULT_SETTINGS
+            }
+          },
+          getCookies: async () => {
+            try {
+              return await ctx.get('videoMode')?.getCookieHeaders?.()
+            } catch {
+              return undefined
+            }
+          },
         })
       })
     } catch (error) {
