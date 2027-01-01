@@ -1,0 +1,12 @@
+[twitter] Extracting URL: https://x.com/NASA/status/1914819121499226586/photo/1
+[twitter] 1914819121499226586: Downloading guest token
+[twitter] 1914819121499226586: Downloading GraphQL JSON
+[twitter] Downloading just the URL-specified video number 1 because of --no-playlist
+yt-dlp.exe : ERROR: [twitter] 1914819121499226586: Media #1 is not a video
+所在位置 行:1 字符: 278
++ ... tweet ==="; & $ytdlp --socket-timeout 20 --retries 2 --extractor-retr ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR: [twitter... is not a video:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+

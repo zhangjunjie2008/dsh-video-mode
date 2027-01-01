@@ -1,0 +1,12 @@
+[Instagram] Setting up session
+[Instagram] Extracting URL: https://www.instagram.com/p/DJ7Gw5eTuWN/
+[Instagram] DJ7Gw5eTuWN: Checking post accessibility
+[Instagram] DJ7Gw5eTuWN: Downloading JSON metadata
+yt-dlp.exe : ERROR: [Instagram] DJ7Gw5eTuWN: There is no video in this post
+所在位置 行:1 字符: 288
++ ... roxy) ==="; & $ytdlp --socket-timeout 20 --retries 2 --extractor-retr ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR: [Instagr...eo in this post:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+

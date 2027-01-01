@@ -24,8 +24,9 @@ import { pipeline } from 'node:stream/promises'
 
 import { prepareDownloadDirectory } from './library-dir.js'
 import { resolveTarget } from './watch-core.js'
-import { downloadMediaWithYtDlp, isLocalNetworkUrl, normalizeDownloadQuality } from './youtube.js'
+import { downloadMediaWithYtDlp, isLocalNetworkUrl, normalizeDownloadQuality, resolveYoutubeProxy, ytDlpJson } from './youtube.js'
 import { SNIFF_USER_AGENT, sniffPageMedia } from './media-sniffer.js'
+import { detectSocialPlatform, isSocialImagePost, downloadSocialImages, SOCIAL_PROXY_REQUIRED_MESSAGE } from './social-images.js'
 
 function shortMessage(error, max = 160) {
   const text = String(error?.message ?? error ?? '').replace(/\s+/gu, ' ').trim()
@@ -244,6 +245,162 @@ async function downloadDirectStreamToFile(
   }
 }
 
+/* ------------------------------------------- X / Instagram (social) downloads */
+
+// Same public tiers as youtube.js's download quality contract. X/IG portrait
+// videos (e.g. 1080x1920) report the LONG side as yt-dlp "height", so a naive
+// [height<=1080] filter would silently downgrade them to ~480p. We inspect the
+// real formats once via yt-dlp -J and remap the requested tier to the standard
+// tier whose height cap covers the portrait long side (approximate mapping).
+const SOCIAL_QUALITY_HEIGHTS = Object.freeze({
+  '360p': 360,
+  '480p': 480,
+  '720p': 720,
+  '1080p': 1080,
+  '1440p': 1440,
+  '2160p': 2160,
+  best: 0,
+})
+const SOCIAL_QUALITY_TIERS = ['360p', '480p', '720p', '1080p', '1440p', '2160p']
+
+/**
+ * Map a download quality tier for X/IG formats. Pure function on yt-dlp format
+ * objects. Landscape/square content keeps the tier unchanged (height cap is
+ * already right); portrait content gets the smallest standard tier whose
+ * height cap covers requested * (height/width); requests at or above the
+ * source maximum use 'best'.
+ */
+export function mapSocialQualityForOrientation(formats, quality) {
+  if (quality === 'best') return quality
+  const requested = SOCIAL_QUALITY_HEIGHTS[quality]
+  if (requested === undefined) return quality
+  let maxEffective = 0
+  let portraitRatio = 1
+  for (const format of Array.isArray(formats) ? formats : []) {
+    if (format === null || typeof format !== 'object') continue
+    if (typeof format.url !== 'string' || format.url === '') continue
+    if (format.vcodec === 'none') continue
+    const width = Number(format.width) || 0
+    const height = Number(format.height) || 0
+    if (width === 0 && height === 0) continue
+    // The "p" tier of a portrait video is its SHORT side.
+    const effective = width > 0 && height > 0 ? Math.min(width, height) : height || width
+    if (effective > maxEffective) {
+      maxEffective = effective
+      portraitRatio = height > width && width > 0 ? height / width : 1
+    }
+  }
+  if (portraitRatio <= 1 || maxEffective === 0) return quality
+  if (requested >= maxEffective) return 'best'
+  const neededCap = Math.ceil(requested * portraitRatio)
+  for (const tier of SOCIAL_QUALITY_TIERS) {
+    if (SOCIAL_QUALITY_HEIGHTS[tier] >= neededCap) return tier
+  }
+  return 'best'
+}
+
+/** yt-dlp errors that mean "this post is images, not video" (X and IG). */
+function isImageOnlyYtDlpError(error) {
+  return /Media #\d+ is not a video|There is no video in this post|no video in this post/iu.test(
+    String(error?.message ?? error ?? ''),
+  )
+}
+
+/** Shape an image-post result like the single-file download result contract. */
+async function socialImageDownloadResult(images, directory, quality) {
+  let bytes = 0
+  for (const file of images.files) {
+    const info = await stat(file).catch(() => undefined)
+    bytes += info?.size ?? 0
+  }
+  return {
+    path: images.files[0],
+    fileName: basename(images.files[0]),
+    bytes,
+    directory,
+    quality,
+    audioOnly: false,
+    files: images.files,
+    imageCount: images.files.length,
+    title: images.title,
+    author: images.author,
+    notes: images.notes,
+  }
+}
+
+async function downloadSocialMedia({
+  target,
+  requestedUrl,
+  socialPlatform,
+  downloadDir,
+  quality,
+  audioOnly,
+  signal,
+  ffmpegPath,
+  timeoutMs,
+}) {
+  const proxy = resolveYoutubeProxy()
+  if (!proxy) throw new Error(SOCIAL_PROXY_REQUIRED_MESSAGE)
+  const directory = await prepareDownloadDirectory(downloadDir)
+  const wrap = (result) => ({
+    ...result,
+    platform: socialPlatform,
+    url: target.url,
+    requestedUrl: requestedUrl.trim(),
+    id: target.id ?? xOrIgId(target.url) ?? '',
+  })
+  const downloadImages = async () => {
+    if (audioOnly) throw new Error('这是 X/Instagram 图片帖，没有音频可下载；请改用普通下载获取图片。')
+    const images = await downloadSocialImages(target.url, { downloadDir: directory, proxy, quality, signal })
+    return wrap(await socialImageDownloadResult(images, directory, quality))
+  }
+
+  const kind = await isSocialImagePost(target.url, { proxy, signal })
+  if (kind === 'x-image' || kind === 'instagram-image') return downloadImages()
+
+  // Video (or unknown): let the bundled yt-dlp extract anonymously. One -J
+  // call gives formats for the portrait-aware quality mapping, title/uploader
+  // metadata, and a definitive "images only" signal for the fallback.
+  let details
+  try {
+    details = await ytDlpJson(target.url, { proxy, signal })
+  } catch (error) {
+    if (isImageOnlyYtDlpError(error)) return downloadImages()
+    throw error
+  }
+  const mappedQuality = audioOnly ? quality : mapSocialQualityForOrientation(details?.formats, quality)
+  let result
+  try {
+    result = await downloadMediaWithYtDlp(target.url, {
+      downloadDir: directory,
+      quality: mappedQuality,
+      audioOnly,
+      platform: socialPlatform,
+      proxy,
+      ffmpegPath,
+      signal,
+      timeoutMs,
+    })
+  } catch (error) {
+    if (isImageOnlyYtDlpError(error)) return downloadImages()
+    throw error
+  }
+  const notes = []
+  if (mappedQuality !== quality) {
+    notes.push(`竖屏视频：请求画质 ${quality} 已按短边近似映射到 ${mappedQuality} 高度档（yt-dlp 高度过滤按长边计算）。`)
+  }
+  return wrap({
+    ...result,
+    title: typeof details?.title === 'string' ? details.title : '',
+    author: typeof details?.uploader === 'string' ? details.uploader : '',
+    notes,
+  })
+}
+
+function xOrIgId(url) {
+  return String(url ?? '').match(/\/status\/(\d+)/u)?.[1] ?? String(url ?? '').match(/\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/u)?.[1]
+}
+
 export async function downloadVideoMedia({
   url,
   downloadDir,
@@ -267,6 +424,26 @@ export async function downloadVideoMedia({
     throw new Error('图文笔记暂不支持只下载；如果用户确认要查看内容，请直接用 watch_video。')
   }
   const normalizedQuality = normalizeDownloadQuality(quality)
+
+  // X (Twitter) / Instagram: anonymous public downloads. Images go to the
+  // lightweight social-images module; videos reuse the bundled yt-dlp +
+  // FFmpeg merge pipeline. Proxy is a precondition (both platforms are
+  // unreachable via direct connection from mainland China).
+  const socialPlatform = detectSocialPlatform(target.url)
+  if (socialPlatform !== null) {
+    return downloadSocialMedia({
+      target,
+      requestedUrl: url,
+      socialPlatform,
+      downloadDir,
+      quality: normalizedQuality,
+      audioOnly: audioOnly === true,
+      signal,
+      ffmpegPath,
+      timeoutMs,
+    })
+  }
+
   const directory = await prepareDownloadDirectory(downloadDir)
   const cookieHeader =
     target.platform === 'bilibili' ? cookies?.bilibili : target.platform === 'douyin' ? cookies?.douyin : undefined

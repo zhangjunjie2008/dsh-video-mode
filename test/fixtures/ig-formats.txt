@@ -1,0 +1,20 @@
+﻿[Instagram] Setting up session
+[Instagram] Extracting URL: https://www.instagram.com/reel/DRclQBeieFN/
+[Instagram] DRclQBeieFN: Checking post accessibility
+[Instagram] DRclQBeieFN: Downloading JSON metadata
+[info] Available formats for DRclQBeieFN:
+ID                     EXT RESOLUTION |   TBR PROTO | VCODEC          VBR ACODEC     ABR ASR MORE INFO
+-----------------------------------------------------------------------------------------------------------------
+dash-2262917690893479a m4a audio only |   63k https | audio only          mp4a.40.5  63k 44k DASH audio, m4a_dash
+1                      mp4 unknown    |       https | unknown             unknown
+2                      mp4 unknown    |       https | unknown             unknown
+3                      mp4 unknown    |       https | unknown             unknown
+dash-768388899572263v  mp4 720x1280   |  123k https | vp09.00.31.08  123k video only         DASH video, mp4_dash
+dash-3654651274671612v mp4 720x1280   |  236k https | vp09.00.31.08  236k video only         DASH video, mp4_dash
+dash-1375612240618005v mp4 720x1280   |  323k https | vp09.00.31.08  323k video only         DASH video, mp4_dash
+dash-735113448959339v  mp4 720x1280   |  433k https | vp09.00.31.08  433k video only         DASH video, mp4_dash
+dash-828148670189767v  mp4 720x1280   |  566k https | vp09.00.31.08  566k video only         DASH video, mp4_dash
+dash-846710964734898v  mp4 720x1280   |  701k https | vp09.00.31.08  701k video only         DASH video, mp4_dash
+dash-1802048493793449v mp4 720x1280   |  924k https | vp09.00.31.08  924k video only         DASH video, mp4_dash
+dash-1209757794343848v mp4 1080x1920  | 1256k https | vp09.00.40.08 1256k video only         DASH video, mp4_dash
+
