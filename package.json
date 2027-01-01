@@ -58,6 +58,7 @@
     "watch-core.js",
     "youtube.js",
     "video-download.js",
+    "social-images.js",
     "cost-estimate.js",
     "contact-sheet.js",
     "video-knowledge.js",
