@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Video mode",
-    "description": "Watch whole Bilibili and Douyin videos, read Douyin image posts, download public X (Twitter) / Instagram videos and images anonymously (proxy required), and turn tutorials into execution plans with verification and progress. Narration transcription works when a speech recognition service is configured. Manage sign-in and the library in settings, then carry plans out with the browser or desktop tools available in video mode."
+    "description": "Watch whole Bilibili and Douyin videos, read Douyin image posts, and download X (Twitter) / Instagram videos and images (public content anonymously, restricted content after signing in on the settings page; proxy required). Turn tutorials into execution plans with verification and progress. Narration transcription works when a speech recognition service is configured. Manage Bilibili / Douyin / X / Instagram sign-in and the library in settings, then carry plans out with the browser or desktop tools available in video mode."
   }
 }
