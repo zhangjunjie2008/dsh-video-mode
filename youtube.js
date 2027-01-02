@@ -511,66 +511,91 @@ async function runYtDlpManaged(runner, runnerArgs, {
   }
 }
 
-/** Run `yt-dlp -J` for one video and parse its JSON. */
-export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } = {}) {
+/**
+ * Run `yt-dlp -J` for one video and parse its JSON.
+ *
+ * When a login cookie is supplied (platform + cookieHeader), it is written to a
+ * Netscape temp file and passed via --cookies — the same mechanism the download
+ * path uses — so metadata pre-probes of restricted (private / age-gated /
+ * login-walled) videos succeed with the user's own login state instead of being
+ * rejected anonymously. Without a cookie the call is unchanged (anonymous).
+ * `runYtDlpImpl` is an optional injected runner for offline tests.
+ */
+export async function ytDlpJson(url, {
+  proxy,
+  signal,
+  timeoutMs = YTDLP_TIMEOUT_MS,
+  platform,
+  cookieHeader,
+  runYtDlpImpl,
+} = {}) {
   const ytdlp = resolveYtDlp()
-  if (!ytdlp.available) return Promise.reject(new Error('没有找到 yt-dlp'))
-  const args = [
-    '-J',
-    '--ignore-config',
-    '--encoding',
-    'utf-8',
-    '--no-playlist',
-    '--no-warnings',
-    '--no-progress',
-    '--skip-download',
-    '--socket-timeout',
-    '20',
-    ...(proxy === undefined || proxy === '' ? [] : ['--proxy', proxy]),
-    '--',
-    url,
-  ]
-  const runner = ytdlp.pythonLauncher ?? ytdlp.command
-  const runnerArgs = ytdlp.pythonLauncher === undefined ? args : [ytdlp.command, ...args]
-  return runYtDlpManaged(runner, runnerArgs, {
-    timeoutMs,
-    signal,
-    maxBuffer: YTDLP_MAX_BUFFER,
-    formatError: (error, errText) => {
-          const lastLine = errText
-            .split(/\r?\n/u)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .at(-1)
-          const message =
-            error.name === 'AbortError' || error.killed
-              ? error.code === 'ETIMEDOUT' || /timed? ?out/iu.test(error.message ?? '')
-                ? `yt-dlp 运行超时（${Math.round(timeoutMs / 1000)} 秒）`
-                : 'yt-dlp 已取消'
-              : lastLine || truncate(error.message, 200)
-      return new Error(message)
-    },
-  }).then(({ stdout, stderr }) => new Promise((resolve, reject) => {
-        const errText = String(stderr ?? '')
-        const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '')
-        let parsed
-        try {
-          parsed = JSON.parse(text)
-        } catch {
-          const start = text.indexOf('{')
-          if (start < 0) {
-            reject(new Error(`yt-dlp 没有输出可解析的 JSON：${truncate(text || errText, 200)}`))
-            return
-          }
-          try {
-            parsed = JSON.parse(text.slice(start))
-          } catch (parseError) {
-            reject(new Error(`yt-dlp JSON 解析失败：${parseError.message}`))
-            return
-          }
-        }
-        resolve(parsed)
-  }))
+  if (!ytdlp.available) throw new Error('没有找到 yt-dlp')
+  let cookieDir
+  try {
+    let cookieFile
+    const cookieText = cookieHeaderToNetscape(platform, cookieHeader)
+    if (cookieText !== undefined) {
+      cookieDir = await mkdtemp(join(tmpdir(), 'dsh-vm-cookie-'))
+      cookieFile = join(cookieDir, 'cookies.txt')
+      await writeFile(cookieFile, cookieText, { encoding: 'utf8', mode: 0o600 })
+    }
+    const args = [
+      '-J',
+      '--ignore-config',
+      '--encoding',
+      'utf-8',
+      '--no-playlist',
+      '--no-warnings',
+      '--no-progress',
+      '--skip-download',
+      '--socket-timeout',
+      '20',
+      ...(proxy === undefined || proxy === '' ? [] : ['--proxy', proxy]),
+      ...(cookieFile === undefined ? [] : ['--cookies', cookieFile]),
+      '--',
+      url,
+    ]
+    const runner = ytdlp.pythonLauncher ?? ytdlp.command
+    const runnerArgs = ytdlp.pythonLauncher === undefined ? args : [ytdlp.command, ...args]
+    const run = typeof runYtDlpImpl === 'function' ? runYtDlpImpl : runYtDlpManaged
+    const { stdout, stderr } = await run(runner, runnerArgs, {
+      timeoutMs,
+      signal,
+      maxBuffer: YTDLP_MAX_BUFFER,
+      formatError: (error, errText) => {
+        const lastLine = errText
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .at(-1)
+        const message =
+          error.name === 'AbortError' || error.killed
+            ? error.code === 'ETIMEDOUT' || /timed? ?out/iu.test(error.message ?? '')
+              ? `yt-dlp 运行超时（${Math.round(timeoutMs / 1000)} 秒）`
+              : 'yt-dlp 已取消'
+            : lastLine || truncate(error.message, 200)
+        return new Error(mapYtDlpCookieError(message))
+      },
+    })
+    const errText = String(stderr ?? '')
+    const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '')
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      const start = text.indexOf('{')
+      if (start < 0) throw new Error(`yt-dlp 没有输出可解析的 JSON：${truncate(text || errText, 200)}`)
+      try {
+        parsed = JSON.parse(text.slice(start))
+      } catch (parseError) {
+        throw new Error(`yt-dlp JSON 解析失败：${parseError.message}`)
+      }
+    }
+    return parsed
+  } finally {
+    if (cookieDir !== undefined) await rm(cookieDir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 /* -------------------------------------------------------------- yt-dlp shape */
@@ -1432,16 +1457,30 @@ export function isLocalNetworkUrl(rawUrl) {
 }
 
 /**
+ * Registrable cookie domains per platform for the Netscape cookie file. X and
+ * Instagram session cookies (auth_token / sessionid) are Secure, so the Secure
+ * column is TRUE and the expiry column is 0 (session cookie), matching the
+ * Bilibili / Douyin convention already in production.
+ */
+const NETSCAPE_COOKIE_DOMAINS = Object.freeze({
+  bilibili: '.bilibili.com',
+  douyin: '.douyin.com',
+  x: '.x.com',
+  instagram: '.instagram.com',
+})
+
+/**
  * Convert a raw Cookie header into Netscape cookie-file format for yt-dlp.
- * Returns undefined for unsupported platforms or empty headers.
+ * Supports bilibili / douyin / x / instagram. Returns undefined for unsupported
+ * platforms or empty headers.
  */
 export function cookieHeaderToNetscape(platform, header) {
-  if (platform !== 'bilibili' && platform !== 'douyin') return undefined
+  const domain = NETSCAPE_COOKIE_DOMAINS[platform]
+  if (domain === undefined) return undefined
   const text = String(header ?? '')
     .replace(/^\s*Cookie:\s*/iu, '')
     .trim()
   if (text === '') return undefined
-  const domain = platform === 'bilibili' ? '.bilibili.com' : '.douyin.com'
   const lines = ['# Netscape HTTP Cookie File', '# Generated by dsh-video-mode for a single download']
   for (const part of text.split(';')) {
     const index = part.indexOf('=')
@@ -1454,6 +1493,26 @@ export function cookieHeaderToNetscape(platform, header) {
     lines.push(`${domain}\tTRUE\t/\tTRUE\t0\t${name}\t${value}`)
   }
   return lines.length > 2 ? `${lines.join('\n')}\n` : undefined
+}
+
+/**
+ * Translate yt-dlp browser-cookie extraction failures into actionable Chinese
+ * guidance. Two known walls on Windows (see cookie-preflight report):
+ * - the running browser locks its Cookies database ("Could not copy ... cookie
+ *   database") → close the browser or use the plugin's dedicated login window;
+ * - app-bound encryption (v20) on default Chrome/Edge 127+ profiles ("Failed to
+ *   decrypt with DPAPI") → use the plugin login window or Firefox instead.
+ * Returns the original message when it is not a recognized cookie error.
+ */
+export function mapYtDlpCookieError(message) {
+  const text = String(message ?? '')
+  if (/could not copy .*cookie database|could not copy .*cookies|cookie database.*(?:locked|busy)|error .*copying.*cookie/iu.test(text)) {
+    return '无法读取浏览器 Cookie：浏览器正开着，Cookie 数据库被独占锁定。请关闭该浏览器后重试，或改用插件的专用登录窗口登录一次后再下载。'
+  }
+  if (/failed to decrypt with dpapi|app[- ]bound|could not decrypt .*cookie|cookie.*\bv20\b/iu.test(text)) {
+    return '无法读取浏览器 Cookie：该浏览器默认目录启用了 app-bound 加密（Chrome/Edge 127+），第三方无法解密。请改用插件的专用登录窗口登录，或使用 Firefox 的 Cookie。'
+  }
+  return text
 }
 
 /**
@@ -1494,7 +1553,7 @@ export async function downloadMediaWithYtDlp(
   let cookieDir
   try {
     let cookieFile
-    const cookieText = platform === 'bilibili' || platform === 'douyin' ? cookieHeaderToNetscape(platform, cookieHeader) : undefined
+    const cookieText = cookieHeaderToNetscape(platform, cookieHeader)
     if (cookieText !== undefined) {
       cookieDir = await mkdtemp(join(tmpdir(), 'dsh-vm-cookie-'))
       cookieFile = join(cookieDir, 'cookies.txt')
@@ -1578,7 +1637,7 @@ export async function downloadMediaWithYtDlp(
         : error.killed
           ? 'yt-dlp 下载超时或已被终止（可重试或降低画质）'
           : lines.at(-1) || truncate(error.message, 200)
-      return new Error(message)
+      return new Error(mapYtDlpCookieError(message))
     }
     let stdout
     try {

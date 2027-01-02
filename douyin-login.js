@@ -1,27 +1,62 @@
 /**
- * Browser-assisted Douyin sign-in.
+ * Browser-assisted sign-in for Douyin, X (Twitter) and Instagram.
  *
- * Douyin's web passport QR flow is protected by browser fingerprints and is
+ * These sites' web login flows are protected by browser fingerprints and are
  * deliberately not reproduced here. Instead, this module opens a real, clean
- * Chromium window with a temporary profile, lets the user scan the site's own
- * QR code, and reads the resulting session cookies over localhost CDP. No
- * bypass or CAPTCHA handling is attempted.
+ * Chromium window with an isolated profile, lets the user complete the site's
+ * own login (QR scan / password / 2FA), and reads the resulting session cookies
+ * over localhost CDP. No bypass or CAPTCHA handling is attempted.
+ *
+ * The zero-dependency CDP infrastructure (Node built-in WebSocket + a random
+ * loopback debugging port + a dedicated --user-data-dir profile) is shared by
+ * all platforms. Douyin keeps its original temporary-profile QR flow; X and
+ * Instagram open their login page directly and are considered signed in once
+ * CDP reports the platform's session cookie (X: auth_token, IG: sessionid).
+ * A persistent profile directory can be supplied (from settings) so the login
+ * survives across runs; otherwise a temporary profile is used and removed.
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export const DOUYIN_LOGIN_URL = 'https://www.douyin.com/jingxuan'
+export const X_LOGIN_URL = 'https://x.com/login'
+export const INSTAGRAM_LOGIN_URL = 'https://www.instagram.com/accounts/login/'
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000
 const START_TIMEOUT_MS = 20000
+
+/**
+ * Settings keys (owned by the settings workstation) that control the dedicated
+ * login window. They are read here by convention from a settings snapshot; the
+ * settings store validates/persists them. Keeping the names in one place makes
+ * the cross-workstation contract explicit and easy to align.
+ * - loginProfileDir: optional persistent browser profile directory. When empty
+ *   a throwaway temporary profile is used (and deleted on close).
+ * - loginBrowser: 'auto' | 'edge' | 'chrome' preference for the login window.
+ */
+export const LOGIN_PROFILE_DIR_SETTING = 'loginProfileDir'
+export const LOGIN_BROWSER_SETTING = 'loginBrowser'
+
+/** Read the dedicated-login-window options from a settings snapshot. */
+export function readLoginWindowSettings(settings) {
+  const source = settings !== null && typeof settings === 'object' ? settings : {}
+  const rawDir = source[LOGIN_PROFILE_DIR_SETTING]
+  const profileDir = typeof rawDir === 'string' && rawDir.trim() !== '' ? rawDir.trim() : undefined
+  const rawBrowser = String(source[LOGIN_BROWSER_SETTING] ?? '').toLowerCase()
+  const browser = rawBrowser === 'edge' || rawBrowser === 'chrome' ? rawBrowser : 'auto'
+  return { profileDir, browser }
+}
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export function findBrowserExecutable() {
+export function findBrowserExecutable({ prefer = 'auto', browserPath } = {}) {
+  if (typeof browserPath === 'string' && browserPath !== '' && existsSync(browserPath)) {
+    return { path: browserPath, name: '自定义浏览器' }
+  }
   if (process.env.DSH_DOUYIN_LOGIN_BROWSER && existsSync(process.env.DSH_DOUYIN_LOGIN_BROWSER)) {
     return { path: process.env.DSH_DOUYIN_LOGIN_BROWSER, name: '自定义浏览器' }
   }
@@ -45,12 +80,22 @@ export function findBrowserExecutable() {
             ['/usr/bin', 'google-chrome', 'Google Chrome'],
             ['/usr/bin', 'chromium', 'Chromium'],
           ]
+  const found = []
   for (const [base, suffix, name] of candidates) {
     if (typeof base !== 'string' || base === '') continue
     const path = join(base, suffix)
-    if (existsSync(path)) return { path, name }
+    if (existsSync(path)) found.push({ path, name })
   }
-  return undefined
+  if (found.length === 0) return undefined
+  if (prefer === 'chrome') {
+    const chrome = found.find((browser) => /chrome|chromium/iu.test(browser.name))
+    if (chrome !== undefined) return chrome
+  }
+  if (prefer === 'edge') {
+    const edge = found.find((browser) => /edge/iu.test(browser.name))
+    if (edge !== undefined) return edge
+  }
+  return found[0]
 }
 
 /** Collect the cookies that belong to Douyin web sessions from CDP output. */
@@ -62,7 +107,7 @@ export function collectDouyinCookies(cookies, now = Date.now()) {
       if (domain !== 'douyin.com' && !domain.endsWith('.douyin.com') && domain !== 'iesdouyin.com' && !domain.endsWith('.iesdouyin.com')) {
         return false
       }
-      if (Number.isFinite(cookie.expires) && cookie.expires > 0 && cookie.expires * 1000 <= now) return false
+      if (Number.isFinite(cookie.expires) && cookie.expires * 1000 <= now && cookie.expires > 0) return false
       return true
     })
     .sort((left, right) => {
@@ -89,6 +134,51 @@ export function collectDouyinCookies(cookies, now = Date.now()) {
     cookieNames: list.map((cookie) => cookie.name),
     hasSession: chosen.has('sessionid') || chosen.has('sessionid_ss'),
   }
+}
+
+/**
+ * Generic cookie collection for a set of registrable domains. Filters by domain
+ * and expiry, deduplicates by name (longest path wins), and reports whether any
+ * of the platform's session cookies is present. Pure function on CDP output.
+ */
+export function collectSocialCookies(cookies, { domains, sessionNames, now = Date.now() }) {
+  const bases = (Array.isArray(domains) ? domains : []).map((domain) => String(domain).toLowerCase().replace(/^\./u, ''))
+  const matchesDomain = (raw) => {
+    const domain = String(raw ?? '').toLowerCase().replace(/^\./u, '')
+    return bases.some((base) => domain === base || domain.endsWith(`.${base}`))
+  }
+  const relevant = (Array.isArray(cookies) ? cookies : [])
+    .filter((cookie) => {
+      if (typeof cookie?.name !== 'string' || cookie.name === '' || typeof cookie.value !== 'string') return false
+      if (!matchesDomain(cookie.domain)) return false
+      if (Number.isFinite(cookie.expires) && cookie.expires > 0 && cookie.expires * 1000 <= now) return false
+      return true
+    })
+    .sort(
+      (left, right) =>
+        String(right.path ?? '').length - String(left.path ?? '').length ||
+        String(left.name).localeCompare(String(right.name)),
+    )
+  const chosen = new Map()
+  for (const cookie of relevant) {
+    if (!chosen.has(cookie.name)) chosen.set(cookie.name, cookie)
+  }
+  const list = [...chosen.values()]
+  return {
+    cookie: list.map((cookie) => `${cookie.name}=${cookie.value}`).join('; '),
+    cookieNames: list.map((cookie) => cookie.name),
+    hasSession: (Array.isArray(sessionNames) ? sessionNames : []).some((name) => chosen.has(name)),
+  }
+}
+
+/** X session cookies: auth_token is the login marker; ct0 is the CSRF token. */
+export function collectXCookies(cookies, now = Date.now()) {
+  return collectSocialCookies(cookies, { domains: ['x.com', 'twitter.com'], sessionNames: ['auth_token'], now })
+}
+
+/** Instagram session cookies: sessionid is the login marker; csrftoken/ds_user_id assist APIs. */
+export function collectInstagramCookies(cookies, now = Date.now()) {
+  return collectSocialCookies(cookies, { domains: ['instagram.com'], sessionNames: ['sessionid'], now })
 }
 
 class CdpConnection {
@@ -192,7 +282,9 @@ class CdpConnection {
   }
 }
 
-async function waitForDevToolsPort(userDataDir, isAlive) {
+async function waitForDevToolsPort(userDataDir, isAlive, messages = {}) {
+  const exitedMessage = messages.exited ?? '扫码浏览器提前退出'
+  const timeoutMessage = messages.timeout ?? '等待扫码浏览器启动超时'
   const file = join(userDataDir, 'DevToolsActivePort')
   const until = Date.now() + START_TIMEOUT_MS
   while (Date.now() < until) {
@@ -202,13 +294,15 @@ async function waitForDevToolsPort(userDataDir, isAlive) {
     } catch {
       /* Chromium writes the file once its debugging endpoint is ready. */
     }
-    if (!isAlive()) throw new Error('扫码浏览器提前退出')
+    if (!isAlive()) throw new Error(exitedMessage)
     await delay(120)
   }
-  throw new Error('等待扫码浏览器启动超时')
+  throw new Error(timeoutMessage)
 }
 
-async function findLoginPage(port, isAlive) {
+async function findLoginPage(port, isAlive, messages = {}) {
+  const exitedMessage = messages.exited ?? '扫码浏览器提前退出'
+  const notFoundMessage = messages.notFound ?? '没有找到扫码登录页面'
   const until = Date.now() + START_TIMEOUT_MS
   while (Date.now() < until) {
     try {
@@ -221,10 +315,10 @@ async function findLoginPage(port, isAlive) {
     } catch {
       /* the endpoint can refuse connections during browser startup */
     }
-    if (!isAlive()) throw new Error('扫码浏览器提前退出')
+    if (!isAlive()) throw new Error(exitedMessage)
     await delay(150)
   }
-  throw new Error('没有找到扫码登录页面')
+  throw new Error(notFoundMessage)
 }
 
 async function openDouyinLoginDialog(page, isAlive) {
@@ -310,8 +404,100 @@ function stopProcessTree(child) {
   }
 }
 
-export class DouyinBrowserLogin {
-  constructor() {
+/**
+ * Per-platform login descriptors. `collect` decides when the user is signed in;
+ * `openDialog` (Douyin only) drives the site's own login panel open. `messages`
+ * keeps each platform's user-facing wording. The shared engine below consumes
+ * these so the CDP/browser lifecycle is written once.
+ */
+const LOGIN_TARGETS = Object.freeze({
+  douyin: {
+    platform: 'douyin',
+    loginUrl: DOUYIN_LOGIN_URL,
+    tempPrefix: 'dsh-douyin-login-',
+    collect: collectDouyinCookies,
+    openDialog: openDouyinLoginDialog,
+    helperMessages: { exited: '扫码浏览器提前退出', timeout: '等待扫码浏览器启动超时', notFound: '没有找到扫码登录页面' },
+    messages: {
+      noBrowser: '没有找到 Microsoft Edge 或 Google Chrome，请安装后再试',
+      profileCreateFail: (detail) => `无法创建扫码浏览器临时配置：${detail}`,
+      cancelled: '抖音扫码登录已取消',
+      startOpened: (name) =>
+        `已在 ${name} 中打开抖音扫码窗口；请等二维码显示出来后用抖音 App 扫码并确认登录。登录完成后会自动保存 Cookie 并关闭临时窗口。`,
+      startFallback: (name) =>
+        `已在 ${name} 中打开抖音；如果没看到登录框，请点右上角“登录”后用抖音 App 扫码。窗口可在设置页取消。`,
+      startFail: (detail) => `打开扫码浏览器失败：${detail}`,
+      pollIdle: '当前没有正在进行的抖音扫码登录',
+      browserClosed: '扫码浏览器已关闭；如果还没登录成功，请重新点击扫码登录',
+      loginTimeout: '扫码登录超时，请重新点击扫码登录',
+      cancelNone: '没有正在进行的抖音扫码登录',
+      cancelDone: '已取消抖音扫码登录',
+    },
+  },
+  x: {
+    platform: 'x',
+    loginUrl: X_LOGIN_URL,
+    tempPrefix: 'dsh-x-login-',
+    collect: collectXCookies,
+    openDialog: undefined,
+    helperMessages: { exited: '登录浏览器提前退出', timeout: '等待登录浏览器启动超时', notFound: '没有找到 X 登录页面' },
+    messages: {
+      noBrowser: '没有找到 Microsoft Edge 或 Google Chrome，请安装后再试',
+      profileCreateFail: (detail) => `无法创建登录浏览器配置目录：${detail}`,
+      cancelled: 'X 登录已取消',
+      startOpened: (name) =>
+        `已在 ${name} 中打开 X 登录窗口；请用你自己的账号完成登录（含两步验证）。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+      startFallback: (name) =>
+        `已在 ${name} 中打开 X 登录窗口；请用你自己的账号完成登录。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+      startFail: (detail) => `打开登录浏览器失败：${detail}`,
+      pollIdle: '当前没有正在进行的 X 登录',
+      browserClosed: '登录浏览器已关闭；如果还没登录成功，请重新点击登录',
+      loginTimeout: 'X 登录超时，请重新点击登录',
+      cancelNone: '没有正在进行的 X 登录',
+      cancelDone: '已取消 X 登录',
+    },
+  },
+  instagram: {
+    platform: 'instagram',
+    loginUrl: INSTAGRAM_LOGIN_URL,
+    tempPrefix: 'dsh-ig-login-',
+    collect: collectInstagramCookies,
+    openDialog: undefined,
+    helperMessages: { exited: '登录浏览器提前退出', timeout: '等待登录浏览器启动超时', notFound: '没有找到 Instagram 登录页面' },
+    messages: {
+      noBrowser: '没有找到 Microsoft Edge 或 Google Chrome，请安装后再试',
+      profileCreateFail: (detail) => `无法创建登录浏览器配置目录：${detail}`,
+      cancelled: 'Instagram 登录已取消',
+      startOpened: (name) =>
+        `已在 ${name} 中打开 Instagram 登录窗口；请用你自己的账号完成登录（含两步验证）。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+      startFallback: (name) =>
+        `已在 ${name} 中打开 Instagram 登录窗口；请用你自己的账号完成登录。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+      startFail: (detail) => `打开登录浏览器失败：${detail}`,
+      pollIdle: '当前没有正在进行的 Instagram 登录',
+      browserClosed: '登录浏览器已关闭；如果还没登录成功，请重新点击登录',
+      loginTimeout: 'Instagram 登录超时，请重新点击登录',
+      cancelNone: '没有正在进行的 Instagram 登录',
+      cancelDone: '已取消 Instagram 登录',
+    },
+  },
+})
+
+/**
+ * Shared dedicated-window login engine. Opens an isolated Chromium window over
+ * CDP, waits for the platform's session cookie, and returns it for credential
+ * storage. Cookie values are only returned to the caller for durable storage;
+ * they are never logged. A persistent profile (options.profileDir) is kept on
+ * close; a temporary profile is removed.
+ */
+export class DedicatedWindowLogin {
+  constructor(platform, options = {}) {
+    const target = LOGIN_TARGETS[platform]
+    if (target === undefined) throw new Error(`不支持的登录平台：${String(platform)}`)
+    this.target = target
+    this.profileDir = typeof options.profileDir === 'string' && options.profileDir.trim() !== '' ? options.profileDir.trim() : undefined
+    this.browserPrefer = options.browser === 'edge' || options.browser === 'chrome' ? options.browser : 'auto'
+    this.browserPath = typeof options.browserPath === 'string' && options.browserPath !== '' ? options.browserPath : undefined
+    this.loginTimeoutMs = Number.isFinite(options.loginTimeoutMs) && options.loginTimeoutMs > 0 ? options.loginTimeoutMs : LOGIN_TIMEOUT_MS
     this.session = undefined
     this.generation = 0
   }
@@ -324,20 +510,26 @@ export class DouyinBrowserLogin {
   async start() {
     const generation = ++this.generation
     if (this.session !== undefined) await this.closeSession(this.session, true)
-    if (generation !== this.generation) return { ok: false, status: 'cancelled', message: '抖音扫码登录已取消' }
-    const browser = findBrowserExecutable()
+    if (generation !== this.generation) return { ok: false, status: 'cancelled', message: this.target.messages.cancelled }
+    const browser = findBrowserExecutable({ prefer: this.browserPrefer, browserPath: this.browserPath })
     if (browser === undefined) {
-      return { ok: false, message: '没有找到 Microsoft Edge 或 Google Chrome，请安装后再试' }
+      return { ok: false, message: this.target.messages.noBrowser }
     }
+    const persistent = this.profileDir !== undefined
     let userDataDir
     try {
-      userDataDir = await mkdtemp(join(tmpdir(), 'dsh-douyin-login-'))
+      if (persistent) {
+        userDataDir = resolve(this.profileDir)
+        await mkdir(userDataDir, { recursive: true })
+      } else {
+        userDataDir = await mkdtemp(join(tmpdir(), this.target.tempPrefix))
+      }
     } catch (error) {
-      return { ok: false, message: `无法创建扫码浏览器临时配置：${String(error?.message ?? error)}` }
+      return { ok: false, message: this.target.messages.profileCreateFail(String(error?.message ?? error)) }
     }
     if (generation !== this.generation) {
-      await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
-      return { ok: false, status: 'cancelled', message: '抖音扫码登录已取消' }
+      if (!persistent) await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
+      return { ok: false, status: 'cancelled', message: this.target.messages.cancelled }
     }
     const args = [
       `--user-data-dir=${userDataDir}`,
@@ -349,11 +541,12 @@ export class DouyinBrowserLogin {
       '--disable-sync',
       '--disable-background-networking',
       '--window-size=1080,760',
-      `--app=${DOUYIN_LOGIN_URL}`,
+      `--app=${this.target.loginUrl}`,
     ]
     const session = {
       browser,
       userDataDir,
+      persistent,
       child: undefined,
       page: undefined,
       openedAt: Date.now(),
@@ -377,10 +570,10 @@ export class DouyinBrowserLogin {
         session.exited = true
       })
       const isAlive = () => !session.closed && !session.exited
-      const port = await waitForDevToolsPort(userDataDir, isAlive)
-      const target = await findLoginPage(port, isAlive)
+      const port = await waitForDevToolsPort(userDataDir, isAlive, this.target.helperMessages)
+      const target = await findLoginPage(port, isAlive, this.target.helperMessages)
       const page = await CdpConnection.connect(target.webSocketDebuggerUrl)
-      if (!isAlive()) throw new Error('扫码浏览器提前退出')
+      if (!isAlive()) throw new Error(this.target.helperMessages.exited)
       session.page = page
       try {
         const agent = await page.call('Runtime.evaluate', {
@@ -396,40 +589,38 @@ export class DouyinBrowserLogin {
       } catch {
         /* a visible window still opens without focus control */
       }
-      const dialogOpened = await openDouyinLoginDialog(page, isAlive)
+      const dialogOpened = this.target.openDialog === undefined ? true : await this.target.openDialog(page, isAlive)
       session.started = true
       return {
         ok: true,
         status: 'waiting',
         browser: browser.name,
         dialogOpened,
-        message: dialogOpened
-          ? `已在 ${browser.name} 中打开抖音扫码窗口；请等二维码显示出来后用抖音 App 扫码并确认登录。登录完成后会自动保存 Cookie 并关闭临时窗口。`
-          : `已在 ${browser.name} 中打开抖音；如果没看到登录框，请点右上角“登录”后用抖音 App 扫码。窗口可在设置页取消。`,
+        message: dialogOpened ? this.target.messages.startOpened(browser.name) : this.target.messages.startFallback(browser.name),
       }
     } catch (error) {
       const wasCancelled = session.closed && session.closedIntentionally
       await this.closeSession(session, true)
       if (wasCancelled) {
-        return { ok: false, status: 'cancelled', message: '抖音扫码登录已取消' }
+        return { ok: false, status: 'cancelled', message: this.target.messages.cancelled }
       }
-      return { ok: false, message: `打开扫码浏览器失败：${String(error?.message ?? error)}` }
+      return { ok: false, message: this.target.messages.startFail(String(error?.message ?? error)) }
     }
   }
 
   async poll() {
     const session = this.session
     if (session === undefined || session.page === undefined || !session.started) {
-      return { ok: false, status: 'idle', message: '当前没有正在进行的抖音扫码登录' }
+      return { ok: false, status: 'idle', message: this.target.messages.pollIdle }
     }
-    if (session.closed) return { ok: false, status: 'cancelled', message: '抖音扫码登录已取消' }
+    if (session.closed) return { ok: false, status: 'cancelled', message: this.target.messages.cancelled }
     if (session.exited || session.page.closed) {
       await this.closeSession(session, false)
-      return { ok: false, status: 'expired', message: '扫码浏览器已关闭；如果还没登录成功，请重新点击扫码登录' }
+      return { ok: false, status: 'expired', message: this.target.messages.browserClosed }
     }
-    if (Date.now() - session.openedAt > LOGIN_TIMEOUT_MS) {
+    if (Date.now() - session.openedAt > this.loginTimeoutMs) {
       await this.closeSession(session, true)
-      return { ok: false, status: 'expired', message: '扫码登录超时，请重新点击扫码登录' }
+      return { ok: false, status: 'expired', message: this.target.messages.loginTimeout }
     }
     let result
     try {
@@ -437,11 +628,11 @@ export class DouyinBrowserLogin {
     } catch (error) {
       if (session.exited || session.page.closed) {
         await this.closeSession(session, false)
-        return { ok: false, status: 'expired', message: '扫码浏览器已关闭；如果还没登录成功，请重新点击扫码登录' }
+        return { ok: false, status: 'expired', message: this.target.messages.browserClosed }
       }
       throw error
     }
-    const collected = collectDouyinCookies(result.cookies)
+    const collected = this.target.collect(result.cookies)
     if (!collected.hasSession) {
       return { ok: true, status: 'waiting', browser: session.browser.name }
     }
@@ -457,9 +648,9 @@ export class DouyinBrowserLogin {
   async cancel() {
     this.generation += 1
     const session = this.session
-    if (session === undefined) return { ok: true, status: 'cancelled', message: '没有正在进行的抖音扫码登录' }
+    if (session === undefined) return { ok: true, status: 'cancelled', message: this.target.messages.cancelNone }
     await this.closeSession(session, true)
-    return { ok: true, status: 'cancelled', message: '已取消抖音扫码登录' }
+    return { ok: true, status: 'cancelled', message: this.target.messages.cancelDone }
   }
 
   async complete() {
@@ -486,10 +677,38 @@ export class DouyinBrowserLogin {
     stopProcessTree(session.child)
     await delay(350)
     if (this.session === session) this.session = undefined
+    // A persistent profile is the user's durable login store: never delete it.
+    if (session.persistent) return
     try {
       await rm(session.userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 })
     } catch {
       /* Windows can keep a profile file locked briefly after the browser exits. */
     }
   }
+}
+
+/** Douyin QR sign-in (temporary profile). Preserves the original public API. */
+export class DouyinBrowserLogin extends DedicatedWindowLogin {
+  constructor() {
+    super('douyin')
+  }
+}
+
+/**
+ * X / Instagram dedicated-window sign-in. Construct with the platform and an
+ * optional { profileDir, browser, browserPath } taken from settings via
+ * readLoginWindowSettings(). Same start/poll/cancel/complete contract as Douyin.
+ */
+export class SocialBrowserLogin extends DedicatedWindowLogin {
+  constructor(platform, options = {}) {
+    if (platform !== 'x' && platform !== 'instagram') {
+      throw new Error(`SocialBrowserLogin 只支持 x 或 instagram，收到：${String(platform)}`)
+    }
+    super(platform, options)
+  }
+}
+
+/** Convenience factory for the social login entry point. */
+export function createSocialBrowserLogin(platform, options = {}) {
+  return new SocialBrowserLogin(platform, options)
 }
