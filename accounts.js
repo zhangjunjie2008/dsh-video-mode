@@ -49,6 +49,22 @@ const X_WEB_BEARER =
   'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA'
 const X_VERIFY_URL =
   'https://api.x.com/1.1/account/verify_credentials.json?include_entities=false&skip_status=true&include_email=false'
+const X_HOME_URL = 'https://x.com/home'
+const X_EXPIRED_MESSAGE = 'X 登录已失效，请重新登录'
+
+/**
+ * Browser navigation headers for the x.com/home SSR fallback. The document
+ * request only needs the user's own cookie plus regular navigation headers; it
+ * must not send the API-only Authorization/XHR headers.
+ */
+const X_WEB_HEADERS = {
+  'user-agent': BROWSER_UA,
+  referer: 'https://x.com/',
+  accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  'upgrade-insecure-requests': '1',
+}
+const X_WEB_MAX_REDIRECTS = 3
 
 const INSTAGRAM_HEADERS = {
   'user-agent': BROWSER_UA,
@@ -451,7 +467,8 @@ function directFailureMessage(error) {
  * options:
  * - proxy: undefined = auto-detect; '' = force direct; string = explicit proxy
  * - redirect: optional fetch redirect mode; the SSR fallback passes 'manual' so
- *   each hop is validated against instagram.com before it is requested
+ *   each hop is validated against x.com/twitter.com or instagram.com before it
+ *   is requested
  * - fetchImpl / proxyRequest: injected transports for tests
  */
 export async function accountFetch(url, options = {}) {
@@ -989,9 +1006,283 @@ async function fetchInstagramWebAccount(cookie, pairs, options) {
   return undefined
 }
 
+function normalizeXScreenName(value) {
+  if (typeof value !== 'string') return undefined
+  const name = value.trim()
+  return /^[A-Za-z0-9_]{1,30}$/u.test(name) ? name : undefined
+}
+
+function normalizeXUserId(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined
+  const id = String(value).trim()
+  return /^[0-9]{1,30}$/u.test(id) ? id : undefined
+}
+
+/**
+ * X often only exposes a base64 GraphQL id (`VXNlcjo...` -> `User:<digits>`)
+ * alongside or instead of a numeric rest_id. Decode it when needed.
+ */
+function decodeXUserId(value) {
+  const numeric = normalizeXUserId(value)
+  if (numeric !== undefined) return numeric
+  if (typeof value !== 'string' || value.length < 4 || value.length > 256) return undefined
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/u.test(value)) return undefined
+  let decoded
+  try {
+    decoded = Buffer.from(value, 'base64').toString('utf8')
+  } catch {
+    return undefined
+  }
+  const match = /^(?:User|UserResults):([0-9]{1,30})$/u.exec(decoded)
+  return match === null ? undefined : match[1]
+}
+
+/**
+ * Extract { uid, name } from an SSR user result. `name` follows the existing
+ * X convention: display name when non-empty, otherwise the screen_name.
+ */
+function extractXUserFromSsrResult(user) {
+  if (user === null || typeof user !== 'object' || Array.isArray(user)) return undefined
+  const core = user.core !== null && typeof user.core === 'object' ? user.core : undefined
+  const legacy = user.legacy !== null && typeof user.legacy === 'object' ? user.legacy : undefined
+  const screenName = normalizeXScreenName(core?.screen_name ?? legacy?.screen_name ?? user.screen_name)
+  const rawDisplayName = core?.name ?? legacy?.name ?? user.name
+  const displayName = typeof rawDisplayName === 'string' ? rawDisplayName.trim() : ''
+  const uid =
+    normalizeXUserId(user.rest_id) ??
+    normalizeXUserId(core?.rest_id) ??
+    normalizeXUserId(legacy?.id_str) ??
+    decodeXUserId(user.id)
+  if (screenName === undefined && displayName === '' && uid === undefined) return undefined
+  const name = displayName !== '' ? displayName : (screenName ?? '')
+  if (name === '' && uid === undefined) return undefined
+  return { uid: uid ?? '', name }
+}
+
+/** Walk parsed SSR JSON looking specifically for the logged-in `viewer` user. */
+function findXViewerAccountInJson(value, budget, depth = 0) {
+  if (value === null || typeof value !== 'object') return undefined
+  if (budget.count >= 20000 || depth > 16) return undefined
+  budget.count += 1
+  if (!Array.isArray(value) && Object.prototype.hasOwnProperty.call(value, 'viewer')) {
+    const viewer = value.viewer
+    if (viewer !== null && typeof viewer === 'object' && !Array.isArray(viewer)) {
+      const account = extractXUserFromSsrResult(viewer.user_results?.result)
+      if (account !== undefined) return account
+    }
+  }
+  const children = Array.isArray(value) ? value : Object.values(value)
+  for (const child of children) {
+    if (child !== null && typeof child === 'object') {
+      const found = findXViewerAccountInJson(child, budget, depth + 1)
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
+
+function parseXJsonText(text) {
+  if (typeof text !== 'string') return undefined
+  const trimmed = text.trim()
+  if (trimmed === '' || trimmed.length > 8 * 1024 * 1024) return undefined
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return undefined
+  }
+}
+
+/** Parse JSON blobs embedded in <script> tags (standalone or `window.X = {...}`). */
+function findXViewerInSsrScripts(html) {
+  const budget = { count: 0 }
+  let scriptCount = 0
+  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/giu)) {
+    if (scriptCount >= 64) break
+    scriptCount += 1
+    const content = match[1]
+    const direct = parseXJsonText(content)
+    if (direct !== undefined) {
+      const account = findXViewerAccountInJson(direct, budget)
+      if (account !== undefined) return account
+      continue
+    }
+    let assignments = 0
+    for (const assignment of content.matchAll(/=\s*\{/gu)) {
+      if (assignments >= 8) break
+      assignments += 1
+      const braceIndex = assignment.index + assignment[0].length - 1
+      const blob = extractBalancedJsonObject(content, braceIndex)
+      if (blob === undefined) continue
+      const parsed = parseXJsonText(blob)
+      if (parsed === undefined) continue
+      const account = findXViewerAccountInJson(parsed, budget)
+      if (account !== undefined) return account
+    }
+  }
+  return undefined
+}
+
+function decodeXJsonStringValue(raw) {
+  try {
+    const decoded = JSON.parse(`"${raw}"`)
+    if (typeof decoded === 'string') return decoded
+  } catch {
+    /* fall through to the raw value */
+  }
+  return raw
+}
+
+function readXJsonStringField(text, key) {
+  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  const pattern = new RegExp(`"${escapedKey}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'u')
+  const match = pattern.exec(text)
+  return match === null ? undefined : decodeXJsonStringValue(match[1])
+}
+
+/**
+ * Regex fallback for SSR payloads escaped inside a JS string (`\"viewer\"...`)
+ * or otherwise not parseable as standalone JSON. Only looks inside the first
+ * `viewer` object so suggested/recommended accounts elsewhere are ignored.
+ */
+function findXViewerInHtmlPatterns(html) {
+  for (const match of html.matchAll(/\\?"viewer\\?"\s*:\s*\\?\{/gu)) {
+    const rawWindow = html.slice(match.index, match.index + 12000)
+    const text = rawWindow.replace(/\\"/gu, '"')
+    const viewerMatch = /"viewer"\s*:\s*\{/u.exec(text)
+    if (viewerMatch === null) continue
+    const viewerObject = extractBalancedJsonObject(text, viewerMatch.index + viewerMatch[0].length - 1)
+    if (viewerObject === undefined) continue
+    const resultsIndex = viewerObject.indexOf('"user_results"')
+    const scope = resultsIndex === -1 ? viewerObject : viewerObject.slice(resultsIndex)
+    const screenName = normalizeXScreenName(readXJsonStringField(scope, 'screen_name'))
+    const rawName = readXJsonStringField(scope, 'name')
+    const displayName = typeof rawName === 'string' ? rawName.trim() : ''
+    const uid =
+      normalizeXUserId(readXJsonStringField(scope, 'rest_id')) ??
+      decodeXUserId(readXJsonStringField(scope, 'id'))
+    if (screenName === undefined && uid === undefined) continue
+    const name = displayName !== '' ? displayName : (screenName ?? '')
+    if (name === '' && uid === undefined) continue
+    return { uid: uid ?? '', name }
+  }
+  return undefined
+}
+
+function pickXWebAccount(html) {
+  return findXViewerInSsrScripts(html) ?? findXViewerInHtmlPatterns(html)
+}
+
+function isXHost(hostname) {
+  const host = String(hostname ?? '').toLowerCase()
+  return (
+    host === 'x.com' ||
+    host.endsWith('.x.com') ||
+    host === 'twitter.com' ||
+    host.endsWith('.twitter.com')
+  )
+}
+
+/**
+ * Only https://x.com, https://*.x.com, https://twitter.com and
+ * https://*.twitter.com are accepted for the home page fallback. Using URL
+ * parsing rejects lookalike hosts (x.com.evil.com, evilx.com), foreign hosts
+ * and plain HTTP downgrades.
+ */
+function isAllowedXUrl(value) {
+  try {
+    const parsed = new URL(String(value))
+    return parsed.protocol === 'https:' && isXHost(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+const X_LOGIN_PATH_PATTERN = /^\/(?:login|i\/flow\/login|i\/flow\/signup|account\/access|sessions?|logout)(?:\/|$)/iu
+
+function isXLoginUrl(url) {
+  try {
+    return X_LOGIN_PATH_PATTERN.test(new URL(url).pathname)
+  } catch {
+    return false
+  }
+}
+
+function looksLikeHtmlDocument(contentType, text) {
+  if (/text\/html|application\/xhtml/iu.test(contentType)) return true
+  return /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<script\b)/iu.test(text)
+}
+
+/** Decode a response body explicitly as UTF-8 so Chinese display names stay intact. */
+async function readResponseTextUtf8(response) {
+  if (typeof response.arrayBuffer === 'function') {
+    const buffer = await response.arrayBuffer()
+    return new TextDecoder('utf-8').decode(buffer)
+  }
+  return response.text()
+}
+
+/**
+ * Fallback verification: load the logged-in x.com/home page with the same
+ * cookie through accountFetch (same proxy/fetch transport as the API call).
+ * Redirects are followed manually (`redirect: 'manual'`) at most 3 times and
+ * only to https://x.com / https://*.x.com / https://twitter.com /
+ * https://*.twitter.com; the final response URL is validated against the same
+ * rule before any HTML is parsed.
+ *
+ * Returns { kind: 'account', account } when the SSR viewer user is found,
+ * { kind: 'anonymous' } when the page has no logged-in user (or bounced to the
+ * login page), and { kind: 'blocked' | 'http-error' | 'unusable' } otherwise so
+ * the caller can keep the original API failure message. Network/proxy failures
+ * propagate so callers report them as unreachable instead of an expired login.
+ */
+async function fetchXWebAccount(cookie, options) {
+  const headers = { ...X_WEB_HEADERS, cookie }
+  const shared = requestOptions(options)
+  let url = X_HOME_URL
+  for (let redirects = 0; redirects <= X_WEB_MAX_REDIRECTS; redirects += 1) {
+    const response = await accountFetch(url, { headers, ...shared, redirect: 'manual' })
+    const status = response.status
+    const responseUrl = typeof response.url === 'string' && response.url !== '' ? response.url : undefined
+    // Never trust or parse a response whose effective URL left x.com/twitter.com.
+    if (responseUrl !== undefined && !isAllowedXUrl(responseUrl)) return { kind: 'blocked' }
+    if (status >= 300 && status < 400) {
+      if (redirects >= X_WEB_MAX_REDIRECTS) return { kind: 'blocked' }
+      const location = response.headers.get('location')
+      if (location === null || location === '') return { kind: 'blocked' }
+      let next
+      try {
+        next = new URL(location, url)
+      } catch {
+        return { kind: 'blocked' }
+      }
+      // Never forward the user's cookie outside x.com/twitter.com or over http.
+      if (!isAllowedXUrl(next.href)) return { kind: 'blocked' }
+      if (isXLoginUrl(next.href)) return { kind: 'anonymous' }
+      url = next.href
+      continue
+    }
+    if (!response.ok) return { kind: 'http-error', status }
+    const finalUrl = responseUrl ?? url
+    if (!isAllowedXUrl(finalUrl)) return { kind: 'blocked' }
+    if (isXLoginUrl(finalUrl) || isXLoginUrl(url)) return { kind: 'anonymous' }
+    const contentType = String(response.headers?.get?.('content-type') ?? '')
+    const html = await readResponseTextUtf8(response)
+    if (!looksLikeHtmlDocument(contentType, html)) return { kind: 'unusable' }
+    const account = pickXWebAccount(html)
+    if (account !== undefined) return { kind: 'account', account }
+    return { kind: 'anonymous' }
+  }
+  return { kind: 'blocked' }
+}
+
 /**
  * Verify an X cookie by calling verify_credentials with the user's own
- * session. Returns { ok: true, account: { uid, name } } or { ok: false, message }.
+ * session. When that API is retired/blocked (401/403/404/429/5xx), returns
+ * non-JSON or does not yield an account, fall back to the x.com/home SSR
+ * `viewer` user so a genuinely logged-in session is still recognized; only a
+ * fallback page without a viewer user is reported as an expired login.
+ * Returns { ok: true, account: { uid, name } } or { ok: false, message }.
  * Cookie values are never echoed in the result.
  */
 export async function fetchXAccount(cookie, options) {
@@ -1002,20 +1293,47 @@ export async function fetchXAccount(cookie, options) {
     if (!pairs.has('auth_token') || pairs.get('auth_token') === '') {
       return { ok: false, message: 'X Cookie 缺少必需字段：auth_token' }
     }
-    const response = await accountFetch(X_VERIFY_URL, {
-      headers: buildXHeaders(value),
-      ...requestOptions(options),
-    })
-    if (response.status === 401 || response.status === 403) {
-      return { ok: false, message: 'X 登录已失效，请重新登录' }
+    let failure
+    let response
+    try {
+      response = await accountFetch(X_VERIFY_URL, {
+        headers: buildXHeaders(value),
+        ...requestOptions(options),
+      })
+    } catch (error) {
+      // Network/proxy failure stays network-unreachable; retrying another host
+      // would only repeat the same failure and muddy the message.
+      return { ok: false, message: String(error?.message ?? error) }
     }
-    if (response.status === 429) return { ok: false, message: 'X 接口限流，请稍后再试' }
-    if (!response.ok) return { ok: false, message: `X 账号接口返回 HTTP ${response.status}` }
-    const json = await readJson(response)
-    const account = extractXAccount(json)
-    if (account !== undefined) return { ok: true, account }
-    const apiMessage = Array.isArray(json?.errors) ? json.errors.find((item) => typeof item?.message === 'string')?.message : undefined
-    return { ok: false, message: apiMessage ?? 'X 账号接口没有返回登录信息，Cookie 可能已失效' }
+    const status = response.status
+    if (status === 401 || status === 403) {
+      failure = { message: X_EXPIRED_MESSAGE }
+    } else if (status === 429) {
+      failure = { message: 'X 接口限流，请稍后再试' }
+    } else if (!response.ok) {
+      failure = { message: `X 账号接口返回 HTTP ${status}` }
+    } else {
+      let json
+      let parsed = false
+      try {
+        json = await readJson(response)
+        parsed = true
+      } catch (error) {
+        failure = { message: String(error?.message ?? error) }
+      }
+      if (parsed) {
+        const account = extractXAccount(json)
+        if (account !== undefined) return { ok: true, account }
+        const apiMessage = Array.isArray(json?.errors)
+          ? json.errors.find((item) => typeof item?.message === 'string')?.message
+          : undefined
+        failure = { message: apiMessage ?? 'X 账号接口没有返回登录信息，Cookie 可能已失效' }
+      }
+    }
+    const fallback = await fetchXWebAccount(value, options)
+    if (fallback.kind === 'account') return { ok: true, account: fallback.account }
+    if (fallback.kind === 'anonymous') return { ok: false, message: X_EXPIRED_MESSAGE }
+    return { ok: false, message: failure?.message ?? 'X 账号接口没有返回登录信息，Cookie 可能已失效' }
   } catch (error) {
     return { ok: false, message: String(error?.message ?? error) }
   }

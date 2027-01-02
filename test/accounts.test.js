@@ -171,7 +171,9 @@ test('fetchXAccount rejects invalid or expired cookies without echoing cookie va
   net.respond(() => new Response('<html>not json</html>', { status: 200 }))
   result = await fetchXAccount(cookie)
   assert.equal(result.ok, false)
-  assert.match(result.message, /JSON/u)
+  // Non-JSON API responses now trigger the x.com/home fallback; the mocked
+  // HTML page has no viewer user, so the login is reported as expired.
+  assert.match(result.message, /失效/u)
   messages.push(result.message)
 
   const calls = net.respond(() => {
@@ -842,6 +844,346 @@ test('fetchInstagramAccount SSR fallback does not pick another user when ds_user
   }
   const mismatch = await fetchInstagramAccount(cookie, { fetchImpl: mismatchFetch })
   assert.deepEqual(mismatch, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
+})
+
+/* ------------------------------------------------- X SSR fallback (x.com/home) */
+
+const X_API_URL =
+  'https://api.x.com/1.1/account/verify_credentials.json?include_entities=false&skip_status=true&include_email=false'
+const X_HOME = 'https://x.com/home'
+const X_VERIFY_404 = () =>
+  jsonResponse({ errors: [{ message: 'Sorry, that page does not exist', code: 34 }] }, 404)
+
+function utf8HtmlResponse(body, status = 200) {
+  // Build the body from explicit UTF-8 bytes so Chinese display names are
+  // decoded exactly like a real network response.
+  return new Response(Buffer.from(body, 'utf8'), {
+    status,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+  })
+}
+
+const X_HOME_VIEWER_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div id="react-root"></div><script type="application/json" id="__NEXT_DATA__">${JSON.stringify(
+  {
+    props: {
+      pageProps: {
+        initialState: {
+          entities: {
+            viewer: {
+              user_results: {
+                id: 'VXNlclJlc3VsdHM6MTk0MjAxOTE3NzIzOTQ5NDY1Nw==',
+                result: {
+                  __typename: 'User',
+                  core: { created_at_ms: 1234567890, name: '小杰', screen_name: 'TTKX_xiaojie' },
+                  id: 'VXNlcjoxOTQyMDE5MTc3MjM5NDk0NjU3',
+                  rest_id: '1942019177239494657',
+                },
+              },
+            },
+            suggested: {
+              user_results: {
+                result: {
+                  __typename: 'User',
+                  core: { name: '推荐账号', screen_name: 'suggested_user' },
+                  rest_id: '999',
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+)}</script></body></html>`
+
+const X_HOME_ANONYMOUS_HTML =
+  '<!DOCTYPE html><html><head><meta charset="utf-8"><title>X</title></head><body><div id="react-root"></div><script>window.__INITIAL_STATE__={}</script></body></html>'
+
+test('fetchXAccount falls back to x.com/home SSR viewer when the verify API returns 404', async (t) => {
+  isolateProxyEnv(t)
+  const calls = []
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    assert.equal(String(url), X_HOME)
+    return utf8HtmlResponse(X_HOME_VIEWER_HTML)
+  }
+
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].url, X_API_URL)
+  assert.equal(calls[0].init.redirect, undefined)
+  assert.equal(calls[1].url, X_HOME)
+  assert.equal(calls[1].init.redirect, 'manual')
+  assert.equal(calls[1].init.headers.cookie, cookie)
+  assert.match(calls[1].init.headers['user-agent'], /Mozilla/u)
+  assert.match(calls[1].init.headers.accept, /text\/html/u)
+  assert.equal(calls[1].init.headers.authorization, undefined)
+  assert.equal(calls[1].init.headers['x-csrf-token'], undefined)
+  assert.ok(calls[1].init.signal instanceof AbortSignal)
+  const serialized = JSON.stringify(result)
+  assert.equal(serialized.includes('secret-x-token'), false)
+  assert.equal(serialized.includes('secret-ct0'), false)
+})
+
+test('fetchXAccount SSR fallback uses the same proxy transport as the API call', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const proxy = proxyRecorder()
+  const proxyCalls = proxy.respond((url) => {
+    if (url === X_API_URL) return X_VERIFY_404()
+    assert.equal(url, X_HOME)
+    return utf8HtmlResponse(X_HOME_VIEWER_HTML)
+  })
+
+  const result = await fetchXAccountRaw(cookie, {
+    proxy: 'http://127.0.0.1:7890',
+    proxyRequest: proxy.request,
+  })
+  assert.deepEqual(result, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+  assert.equal(proxyCalls.length, 2)
+  assert.equal(proxyCalls[0].url, X_API_URL)
+  assert.equal(proxyCalls[1].url, X_HOME)
+  assert.equal(proxyCalls[1].proxyUrl, 'http://127.0.0.1:7890')
+  assert.equal(proxyCalls[1].init.redirect, 'manual')
+  assert.equal(proxyCalls[1].init.headers.cookie, cookie)
+})
+
+test('fetchXAccount SSR fallback understands escaped viewer JSON and decodes a base64 uid', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const escapedHtml =
+    '<!DOCTYPE html><html><body><script>self.__next_f.push([1,"{\\"viewer\\":{\\"user_results\\":{\\"result\\":{\\"__typename\\":\\"User\\",\\"core\\":{\\"name\\":\\"小杰\\",\\"screen_name\\":\\"TTKX_xiaojie\\"},\\"id\\":\\"VXNlcjoxOTQyMDE5MTc3MjM5NDk0NjU3\\"}}}}}"])</script></body></html>'
+  const fetchImpl = async (url) => {
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    return utf8HtmlResponse(escapedHtml)
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+})
+
+test('fetchXAccount SSR fallback ignores suggested users and falls back to screen_name when display name is empty', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const html = `<!DOCTYPE html><html><body><script type="application/json">${JSON.stringify({
+    entities: {
+      suggested: {
+        user_results: {
+          result: { __typename: 'User', core: { name: '推荐账号', screen_name: 'suggested_user' }, rest_id: '999' },
+        },
+      },
+      other: {
+        viewer: {
+          user_results: {
+            result: {
+              __typename: 'User',
+              core: { name: '', screen_name: 'TTKX_xiaojie' },
+              rest_id: '1942019177239494657',
+            },
+          },
+        },
+      },
+    },
+  })}</script></body></html>`
+  const fetchImpl = async (url) => {
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    return utf8HtmlResponse(html)
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: true, account: { uid: '1942019177239494657', name: 'TTKX_xiaojie' } })
+})
+
+test('fetchXAccount SSR fallback handles 401/403/404/429/5xx, non-JSON and missing-account API responses', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const variants = [
+    () => jsonResponse({ errors: [{ code: 32, message: 'Could not authenticate you.' }] }, 401),
+    () => jsonResponse({}, 403),
+    () => jsonResponse({ errors: [{ code: 34, message: 'Sorry, that page does not exist' }] }, 404),
+    () => jsonResponse({ message: 'Please wait a few minutes' }, 429),
+    () => jsonResponse({}, 500),
+    () => jsonResponse({}, 503),
+    () => htmlResponse('<html>not json</html>', 200),
+    () => jsonResponse({ errors: [{ code: 32, message: 'Could not authenticate you.' }] }, 200),
+  ]
+  for (const apiResponse of variants) {
+    const fetchImpl = async (url) => {
+      if (String(url) === X_API_URL) return apiResponse()
+      assert.equal(String(url), X_HOME)
+      return utf8HtmlResponse(X_HOME_VIEWER_HTML)
+    }
+    const result = await fetchXAccount(cookie, { fetchImpl })
+    assert.deepEqual(result, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+  }
+})
+
+test('fetchXAccount reports expired login when API 404 and the x.com/home fallback is an anonymous page', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    assert.equal(String(url), X_HOME)
+    return utf8HtmlResponse(X_HOME_ANONYMOUS_HTML)
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: false, message: 'X 登录已失效，请重新登录' })
+  assert.equal(calls.length, 2)
+  const serialized = JSON.stringify(result)
+  assert.equal(serialized.includes('secret-x-token'), false)
+  assert.equal(serialized.includes('secret-ct0'), false)
+})
+
+test('fetchXAccount reports network unreachable when the x.com/home fallback cannot reach the network', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  let apiCalls = 0
+  const fetchImpl = async (url) => {
+    if (String(url) === X_API_URL) {
+      apiCalls += 1
+      return X_VERIFY_404()
+    }
+    throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
+  assert.equal(apiCalls, 1)
+  assert.doesNotMatch(result.message, /失效|登录/u)
+  assert.equal(JSON.stringify(result).includes('secret-x-token'), false)
+})
+
+test('fetchXAccount SSR fallback rejects redirects to foreign, lookalike and http hosts', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const locations = [
+    'https://evil.com/home',
+    'https://x.com.evil.com/home',
+    'https://evilx.com/home',
+    'http://x.com/home',
+    'https://evil.com/x.com/home',
+  ]
+  for (const location of locations) {
+    const calls = []
+    const fetchImpl = async (url, init) => {
+      calls.push(String(url))
+      if (String(url) === X_API_URL) return X_VERIFY_404()
+      assert.equal(String(url), X_HOME)
+      assert.equal(init.redirect, 'manual')
+      return new Response(null, { status: 302, headers: { location } })
+    }
+    const result = await fetchXAccount(cookie, { fetchImpl })
+    assert.equal(result.ok, false)
+    assert.deepEqual(calls, [X_API_URL, X_HOME])
+    assert.equal(JSON.stringify(result).includes('secret-x-token'), false)
+    assert.equal(JSON.stringify(result).includes('secret-ct0'), false)
+  }
+})
+
+test('fetchXAccount SSR fallback rejects a final 200 response whose URL is outside x.com/twitter.com', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const fetchImplWithUrl = (finalUrl) => async (url) => {
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    const response = utf8HtmlResponse(X_HOME_VIEWER_HTML)
+    Object.defineProperty(response, 'url', { value: finalUrl })
+    return response
+  }
+
+  const rejected = await fetchXAccount(cookie, { fetchImpl: fetchImplWithUrl('https://evil.example/home') })
+  assert.equal(rejected.ok, false)
+  assert.equal(JSON.stringify(rejected).includes('TTKX_xiaojie'), false)
+  assert.equal(JSON.stringify(rejected).includes('secret-x-token'), false)
+
+  const accepted = await fetchXAccount(cookie, { fetchImpl: fetchImplWithUrl(X_HOME) })
+  assert.deepEqual(accepted, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+
+  const twitterAccepted = await fetchXAccount(cookie, {
+    fetchImpl: fetchImplWithUrl('https://mobile.twitter.com/home'),
+  })
+  assert.deepEqual(twitterAccepted, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+})
+
+test('fetchXAccount SSR fallback follows up to three x.com/twitter.com redirects', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    assert.equal(init.redirect, 'manual')
+    if (String(url) === X_HOME) {
+      return new Response(null, { status: 302, headers: { location: 'https://twitter.com/home?hop=1' } })
+    }
+    if (String(url) === 'https://twitter.com/home?hop=1') {
+      return new Response(null, { status: 302, headers: { location: 'https://x.com/home?hop=2' } })
+    }
+    if (String(url) === 'https://x.com/home?hop=2') {
+      return new Response(null, { status: 302, headers: { location: '/home?hop=3' } })
+    }
+    assert.equal(String(url), 'https://x.com/home?hop=3')
+    return utf8HtmlResponse(X_HOME_VIEWER_HTML)
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: true, account: { uid: '1942019177239494657', name: '小杰' } })
+  assert.equal(calls.length, 5)
+  assert.deepEqual(calls.map((call) => call.url), [
+    X_API_URL,
+    X_HOME,
+    'https://twitter.com/home?hop=1',
+    'https://x.com/home?hop=2',
+    'https://x.com/home?hop=3',
+  ])
+  for (const call of calls.slice(1)) assert.equal(call.init.redirect, 'manual')
+})
+
+test('fetchXAccount SSR fallback rejects more than three redirects', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push(String(url))
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    assert.equal(init.redirect, 'manual')
+    if (String(url) === X_HOME) {
+      return new Response(null, { status: 302, headers: { location: 'https://x.com/home?hop=1' } })
+    }
+    if (String(url) === 'https://x.com/home?hop=1') {
+      return new Response(null, { status: 302, headers: { location: 'https://x.com/home?hop=2' } })
+    }
+    if (String(url) === 'https://x.com/home?hop=2') {
+      return new Response(null, { status: 302, headers: { location: 'https://x.com/home?hop=3' } })
+    }
+    if (String(url) === 'https://x.com/home?hop=3') {
+      return new Response(null, { status: 302, headers: { location: 'https://x.com/home?hop=4' } })
+    }
+    throw new Error(`unexpected fourth redirect target ${String(url)}`)
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.equal(result.ok, false)
+  assert.equal(calls.length, 5)
+  assert.equal(calls.some((url) => url.includes('hop=4')), false)
+  for (const url of calls.slice(1)) assert.equal(url.startsWith('https://x.com/'), true)
+  assert.equal(JSON.stringify(result).includes('secret-x-token'), false)
+})
+
+test('fetchXAccount treats a redirect to the X login page as an expired login', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'auth_token=secret-x-token; ct0=secret-ct0'
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(String(url))
+    if (String(url) === X_API_URL) return X_VERIFY_404()
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'https://x.com/i/flow/login?redirect_after_login=%2Fhome' },
+    })
+  }
+  const result = await fetchXAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: false, message: 'X 登录已失效，请重新登录' })
+  assert.deepEqual(calls, [X_API_URL, X_HOME])
 })
 
 /* ---------------------------------------------- real tunnel (local sockets) */
