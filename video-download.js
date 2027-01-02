@@ -299,9 +299,16 @@ export function mapSocialQualityForOrientation(formats, quality) {
   return 'best'
 }
 
-/** yt-dlp errors that mean "this post is images, not video" (X and IG). */
+/**
+ * yt-dlp errors that mean "this post is images, not video" (X and IG).
+ * IG image posts whose shortcode probe answers "unknown" reach yt-dlp, which
+ * may report the generic "No video formats found!" instead of the
+ * extractor-specific "There is no video in this post" — both must fall back
+ * to the social-images download path. The pattern is unanchored and
+ * case-insensitive so trailing "!" / extra stderr text variants still match.
+ */
 function isImageOnlyYtDlpError(error) {
-  return /Media #\d+ is not a video|There is no video in this post|no video in this post/iu.test(
+  return /Media #\d+ is not a video|There is no video in this post|no video in this post|No video formats found/iu.test(
     String(error?.message ?? error ?? ''),
   )
 }
