@@ -338,6 +338,7 @@ async function downloadSocialMedia({
   signal,
   ffmpegPath,
   timeoutMs,
+  cookieHeader,
 }) {
   const proxy = resolveYoutubeProxy()
   if (!proxy) throw new Error(SOCIAL_PROXY_REQUIRED_MESSAGE)
@@ -351,16 +352,17 @@ async function downloadSocialMedia({
   })
   const downloadImages = async () => {
     if (audioOnly) throw new Error('这是 X/Instagram 图片帖，没有音频可下载；请改用普通下载获取图片。')
-    const images = await downloadSocialImages(target.url, { downloadDir: directory, proxy, quality, signal })
+    const images = await downloadSocialImages(target.url, { downloadDir: directory, proxy, quality, signal, cookieHeader })
     return wrap(await socialImageDownloadResult(images, directory, quality))
   }
 
-  const kind = await isSocialImagePost(target.url, { proxy, signal })
+  const kind = await isSocialImagePost(target.url, { proxy, signal, cookieHeader })
   if (kind === 'x-image' || kind === 'instagram-image') return downloadImages()
 
-  // Video (or unknown): let the bundled yt-dlp extract anonymously. One -J
-  // call gives formats for the portrait-aware quality mapping, title/uploader
-  // metadata, and a definitive "images only" signal for the fallback.
+  // Video (or unknown): let the bundled yt-dlp extract. One -J call gives
+  // formats for the portrait-aware quality mapping, title/uploader metadata,
+  // and a definitive "images only" signal for the fallback. A stored login
+  // cookie (when present) is attached via the Netscape --cookies path.
   let details
   try {
     details = await ytDlpJson(target.url, { proxy, signal })
@@ -376,6 +378,7 @@ async function downloadSocialMedia({
       quality: mappedQuality,
       audioOnly,
       platform: socialPlatform,
+      cookieHeader,
       proxy,
       ffmpegPath,
       signal,
@@ -425,12 +428,14 @@ export async function downloadVideoMedia({
   }
   const normalizedQuality = normalizeDownloadQuality(quality)
 
-  // X (Twitter) / Instagram: anonymous public downloads. Images go to the
-  // lightweight social-images module; videos reuse the bundled yt-dlp +
-  // FFmpeg merge pipeline. Proxy is a precondition (both platforms are
-  // unreachable via direct connection from mainland China).
+  // X (Twitter) / Instagram: public downloads, enhanced by a stored login cookie
+  // when the user has signed in via the dedicated window. Images go to the
+  // lightweight social-images module; videos reuse the bundled yt-dlp + FFmpeg
+  // merge pipeline. Proxy is a precondition (both platforms are unreachable via
+  // direct connection from mainland China).
   const socialPlatform = detectSocialPlatform(target.url)
   if (socialPlatform !== null) {
+    const socialCookieHeader = socialPlatform === 'x' ? cookies?.x : cookies?.instagram
     return downloadSocialMedia({
       target,
       requestedUrl: url,
@@ -441,12 +446,21 @@ export async function downloadVideoMedia({
       signal,
       ffmpegPath,
       timeoutMs,
+      cookieHeader: typeof socialCookieHeader === 'string' && socialCookieHeader.trim() !== '' ? socialCookieHeader : undefined,
     })
   }
 
   const directory = await prepareDownloadDirectory(downloadDir)
   const cookieHeader =
-    target.platform === 'bilibili' ? cookies?.bilibili : target.platform === 'douyin' ? cookies?.douyin : undefined
+    target.platform === 'bilibili'
+      ? cookies?.bilibili
+      : target.platform === 'douyin'
+        ? cookies?.douyin
+        : target.platform === 'x'
+          ? cookies?.x
+          : target.platform === 'instagram'
+            ? cookies?.instagram
+            : undefined
   const explicitProxyEnv = String(process.env.DSH_VIDEO_MODE_PROXY ?? '').trim() !== ''
   const domesticDirect =
     isLocalNetworkUrl(target.url) || ((target.platform === 'bilibili' || target.platform === 'douyin') && !explicitProxyEnv)
@@ -489,7 +503,16 @@ export async function downloadVideoMedia({
       sniffed = await sniffPageMedia(target.url, {
         timeoutMs: sniffTimeoutMs,
         cookieHeader,
-        cookieDomains: target.platform === 'bilibili' ? ['.bilibili.com'] : target.platform === 'douyin' ? ['.douyin.com'] : [],
+        cookieDomains:
+          target.platform === 'bilibili'
+            ? ['.bilibili.com']
+            : target.platform === 'douyin'
+              ? ['.douyin.com']
+              : target.platform === 'x'
+                ? ['.x.com', '.twitter.com']
+                : target.platform === 'instagram'
+                  ? ['.instagram.com']
+                  : [],
         proxy: domesticDirect ? '' : undefined,
         audioOnly: audioOnly === true,
         signal,
