@@ -299,11 +299,26 @@ export function mapSocialQualityForOrientation(formats, quality) {
   return 'best'
 }
 
-/** yt-dlp errors that mean "this post is images, not video" (X and IG). */
-function isImageOnlyYtDlpError(error) {
-  return /Media #\d+ is not a video|There is no video in this post|no video in this post/iu.test(
-    String(error?.message ?? error ?? ''),
-  )
+/**
+ * Whether a yt-dlp failure means "this post is images, not video" (X and IG).
+ *
+ * Two tiers, gated by the classification kind from isSocialImagePost:
+ * - Deterministic extractor errors ("Media #N is not a video", "There is no
+ *   video in this post") explicitly describe an image post, so they trigger
+ *   the social-images fallback for ANY kind.
+ * - The generic "No video formats found" is also what login walls, region
+ *   blocks and broken extractors report for real videos. It is only trusted
+ *   as an image-post signal when the post was NOT classified as video
+ *   (kind 'unknown' or an image kind); a confirmed video post must fail
+ *   honestly instead of silently downloading its cover image (ACCEPTANCE C2).
+ *
+ * Patterns are unanchored and case-insensitive so trailing "!" / extra
+ * stderr text variants still match.
+ */
+function isImageOnlyYtDlpError(error, kind) {
+  const message = String(error?.message ?? error ?? '')
+  if (/Media #\d+ is not a video|There is no video in this post|no video in this post/iu.test(message)) return true
+  return kind !== 'video' && /No video formats found/iu.test(message)
 }
 
 /** Shape an image-post result like the single-file download result contract. */
@@ -379,7 +394,7 @@ async function downloadSocialMedia({
   try {
     details = await ytDlpJsonFn(target.url, { proxy, signal, platform: socialPlatform, cookieHeader })
   } catch (error) {
-    if (isImageOnlyYtDlpError(error)) return downloadImages()
+    if (isImageOnlyYtDlpError(error, kind)) return downloadImages()
     throw error
   }
   const mappedQuality = audioOnly ? quality : mapSocialQualityForOrientation(details?.formats, quality)
@@ -397,7 +412,7 @@ async function downloadSocialMedia({
       timeoutMs,
     })
   } catch (error) {
-    if (isImageOnlyYtDlpError(error)) return downloadImages()
+    if (isImageOnlyYtDlpError(error, kind)) return downloadImages()
     throw error
   }
   const notes = []
