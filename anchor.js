@@ -10,16 +10,22 @@ import { join } from 'node:path'
 import {
   BILIBILI_CREDENTIAL,
   DOUYIN_CREDENTIAL,
+  INSTAGRAM_CREDENTIAL,
+  X_CREDENTIAL,
   bilibiliQrPoll,
   bilibiliQrStart,
   cookieHeaderFrom,
   fetchBilibiliAccount,
   fetchDouyinAccount,
+  fetchInstagramAccount,
+  fetchXAccount,
   validateDouyinCookie,
+  validateInstagramCookie,
+  validateXCookie,
 } from './accounts.js'
 import { agentDesktopStatus, probeAgentDesktop } from './desktop.js'
 import { listHostDirectory, openDirectoryOnHost } from './dir-browser.js'
-import { DouyinBrowserLogin } from './douyin-login.js'
+import { DouyinBrowserLogin, createSocialBrowserLogin, readLoginWindowSettings } from './douyin-login.js'
 import { migrateLibraryData, normalizeLibraryDir, prepareDownloadDirectory, prepareLibraryDirectory } from './library-dir.js'
 import { exportNotesFile } from './notes-export.js'
 import { SETTINGS_FILE, VideoSettingsStore, validateSettingsPatch } from './settings-store.js'
@@ -65,6 +71,20 @@ function bilibiliRecordState(record) {
 }
 
 function douyinRecordState(record) {
+  const payload = recordPayload(record)
+  const cookie = typeof payload.cookie === 'string' ? payload.cookie : ''
+  const names = Array.isArray(payload.cookieNames)
+    ? payload.cookieNames.filter((name) => typeof name === 'string')
+    : []
+  return {
+    configured: cookie !== '',
+    account: accountOf(payload.account),
+    updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : '',
+    cookieFields: names.length,
+  }
+}
+
+function socialRecordState(record) {
   const payload = recordPayload(record)
   const cookie = typeof payload.cookie === 'string' ? payload.cookie : ''
   const names = Array.isArray(payload.cookieNames)
@@ -132,23 +152,159 @@ async function clearLibraryCache(scope) {
   return touched
 }
 
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
   const credentials = ctx.credentials
   const settingsStore = new VideoSettingsStore()
   const douyinBrowserLogin = new DouyinBrowserLogin()
   let douyinCandidateSince = 0
   setLibraryRoot(settingsStore.get().libraryDir)
+  const socialLoginFactory = config.createSocialBrowserLogin ?? createSocialBrowserLogin
 
   function resetDouyinCandidate() {
     douyinCandidateSince = 0
   }
 
+  const socialLoginCancels = []
+
+  function makeSocialLoginRpc({ platform, credentialKey, validate, fetchAccount, label }) {
+    let browserLogin
+    let candidateSince = 0
+
+    function resetCandidate() {
+      candidateSince = 0
+    }
+
+    async function cancelActive() {
+      resetCandidate()
+      if (browserLogin !== undefined) await browserLogin.cancel()
+    }
+
+    socialLoginCancels.push(cancelActive)
+
+    async function start() {
+      resetCandidate()
+      const options = readLoginWindowSettings(settingsStore.get())
+      browserLogin = socialLoginFactory(platform, options)
+      return browserLogin.start()
+    }
+
+    async function poll() {
+      if (browserLogin === undefined) {
+        return { ok: false, status: 'idle', message: `当前没有正在进行的 ${label} 登录` }
+      }
+      let state
+      try {
+        state = await browserLogin.poll()
+      } catch (error) {
+        resetCandidate()
+        return { ok: false, status: 'error', message: `检查 ${label} 登录状态失败：${String(error?.message ?? error)}` }
+      }
+      if (!state || state.ok !== true) {
+        resetCandidate()
+        return {
+          ok: false,
+          status: state?.status ?? 'error',
+          message: state?.message ?? `${label} 登录失败`,
+        }
+      }
+      if (state.status === 'waiting') {
+        resetCandidate()
+        return { ok: true, status: 'waiting', browser: state.browser }
+      }
+      if (state.status !== 'candidate') return { ok: true, status: String(state.status) }
+
+      let normalized
+      try {
+        normalized = validate(state.cookie)
+      } catch (error) {
+        resetCandidate()
+        return { ok: false, status: 'error', message: `浏览器里的 ${label} 登录态不完整：${String(error?.message ?? error)}` }
+      }
+      if (candidateSince === 0) candidateSince = Date.now()
+      const verification = await fetchAccount(normalized.cookie)
+      if (!verification.ok && Date.now() - candidateSince < 8000) {
+        return { ok: true, status: 'verifying', message: `已检测到登录，正在等待 ${label} 账号接口确认…` }
+      }
+      try {
+        await rememberSocialCredential(
+          credentialKey,
+          verification.ok ? verification.account : undefined,
+          normalized.cookie,
+          normalized.cookieNames,
+        )
+      } catch (error) {
+        await browserLogin.complete()
+        resetCandidate()
+        return { ok: false, status: 'error', message: `登录成功，但保存 Cookie 失败：${String(error?.message ?? error)}` }
+      }
+      await browserLogin.complete()
+      resetCandidate()
+      return {
+        ok: true,
+        status: 'confirmed',
+        verified: verification.ok,
+        message: verification.ok
+          ? `${label} 登录成功`
+          : `登录已完成，Cookie 已保存，但未能验证账号状态：${verification.message}`,
+        account: verification.ok ? verification.account : null,
+        cookieFields: normalized.cookieNames.length,
+      }
+    }
+
+    async function cancel() {
+      resetCandidate()
+      if (browserLogin === undefined) return { ok: true, status: 'cancelled', message: `没有正在进行的 ${label} 登录` }
+      return browserLogin.cancel()
+    }
+
+    async function test() {
+      const record = await readRecord(credentials, credentialKey)
+      const payload = recordPayload(record)
+      const cookie = typeof payload.cookie === 'string' ? payload.cookie : ''
+      const result = await fetchAccount(cookie)
+      if (result.ok) {
+        try {
+          await rememberSocialCredential(credentialKey, result.account)
+        } catch {
+          /* verification succeeded even when metadata could not be refreshed */
+        }
+        return { ok: true, message: `${label} Cookie 可用`, account: result.account }
+      }
+      return result
+    }
+
+    async function logout() {
+      if (browserLogin !== undefined) await browserLogin.cancel()
+      resetCandidate()
+      await credentials.deleteRecord(credentialKey)
+      return { ok: true, message: `已清除 ${label} Cookie` }
+    }
+
+    return { start, poll, cancel, test, logout }
+  }
+
+  const xLogin = makeSocialLoginRpc({
+    platform: 'x',
+    credentialKey: X_CREDENTIAL,
+    validate: validateXCookie,
+    fetchAccount: fetchXAccount,
+    label: 'X',
+  })
+
+  const igLogin = makeSocialLoginRpc({
+    platform: 'instagram',
+    credentialKey: INSTAGRAM_CREDENTIAL,
+    validate: validateInstagramCookie,
+    fetchAccount: fetchInstagramAccount,
+    label: 'Instagram',
+  })
+
   ctx.effect(
     () => () => {
       resetDouyinCandidate()
-      return douyinBrowserLogin.cancel()
+      return Promise.all([douyinBrowserLogin.cancel(), ...socialLoginCancels.map((cancel) => cancel())])
     },
-    'video-mode: Douyin browser login cleanup',
+    'video-mode: browser login cleanup',
   )
 
   async function bilibiliState() {
@@ -171,9 +327,25 @@ export function apply(ctx) {
     return typeof payload.cookie === 'string' ? payload.cookie : ''
   }
 
+  async function socialCookie(key) {
+    const record = await readRecord(credentials, key)
+    const payload = recordPayload(record)
+    return typeof payload.cookie === 'string' ? payload.cookie : ''
+  }
+
   async function cookieHeaders() {
-    const [bilibili, douyin] = await Promise.all([bilibiliCookie(), douyinCookie()])
-    return { bilibili: bilibili === '' ? undefined : bilibili, douyin: douyin === '' ? undefined : douyin }
+    const [bilibili, douyin, x, instagram] = await Promise.all([
+      bilibiliCookie(),
+      douyinCookie(),
+      socialCookie(X_CREDENTIAL),
+      socialCookie(INSTAGRAM_CREDENTIAL),
+    ])
+    return {
+      bilibili: bilibili === '' ? undefined : bilibili,
+      douyin: douyin === '' ? undefined : douyin,
+      x: x === '' ? undefined : x,
+      instagram: instagram === '' ? undefined : instagram,
+    }
   }
 
   async function rememberBilibili(account, cookies) {
@@ -196,6 +368,24 @@ export function apply(ctx) {
 
   async function rememberDouyin(account, cookie, cookieNames) {
     await credentials.modifyRecord(DOUYIN_CREDENTIAL, async (current) => {
+      const previous = recordPayload(current)
+      const nextCookie = cookie ?? (typeof previous.cookie === 'string' ? previous.cookie : undefined)
+      if (nextCookie === undefined) return undefined
+      return {
+        kind: 'grant',
+        payload: {
+          ...previous,
+          cookie: nextCookie,
+          ...(cookieNames === undefined ? {} : { cookieNames }),
+          ...(account === undefined ? {} : { account }),
+          updatedAt: new Date().toISOString(),
+        },
+      }
+    })
+  }
+
+  async function rememberSocialCredential(key, account, cookie, cookieNames) {
+    await credentials.modifyRecord(key, async (current) => {
       const previous = recordPayload(current)
       const nextCookie = cookie ?? (typeof previous.cookie === 'string' ? previous.cookie : undefined)
       if (nextCookie === undefined) return undefined
@@ -251,9 +441,11 @@ export function apply(ctx) {
     },
 
     async snapshot() {
-      const [bilibiliRecord, douyinRecord, videos, bytes, desktop] = await Promise.all([
+      const [bilibiliRecord, douyinRecord, xRecord, instagramRecord, videos, bytes, desktop] = await Promise.all([
         readRecord(credentials, BILIBILI_CREDENTIAL),
         readRecord(credentials, DOUYIN_CREDENTIAL),
+        readRecord(credentials, X_CREDENTIAL),
+        readRecord(credentials, INSTAGRAM_CREDENTIAL),
         listVideoLibrary(),
         directoryBytes(LIBRARY_ROOT),
         agentDesktopStatus(),
@@ -263,6 +455,8 @@ export function apply(ctx) {
         accounts: {
           bilibili: bilibiliRecordState(bilibiliRecord),
           douyin: douyinRecordState(douyinRecord),
+          x: socialRecordState(xRecord),
+          instagram: socialRecordState(instagramRecord),
         },
         library: {
           dir: LIBRARY_ROOT,
@@ -517,6 +711,46 @@ export function apply(ctx) {
       resetDouyinCandidate()
       await credentials.deleteRecord(DOUYIN_CREDENTIAL)
       return { ok: true, message: '已清除抖音 Cookie' }
+    },
+
+    async xLoginStart() {
+      return xLogin.start()
+    },
+
+    async xLoginPoll() {
+      return xLogin.poll()
+    },
+
+    async xLoginCancel() {
+      return xLogin.cancel()
+    },
+
+    async xTest() {
+      return xLogin.test()
+    },
+
+    async xLogout() {
+      return xLogin.logout()
+    },
+
+    async igLoginStart() {
+      return igLogin.start()
+    },
+
+    async igLoginPoll() {
+      return igLogin.poll()
+    },
+
+    async igLoginCancel() {
+      return igLogin.cancel()
+    },
+
+    async igTest() {
+      return igLogin.test()
+    },
+
+    async igLogout() {
+      return igLogin.logout()
     },
 
     async diagnoseLink(url) {
