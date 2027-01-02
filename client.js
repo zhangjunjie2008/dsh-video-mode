@@ -1957,7 +1957,11 @@ window.__ModuleLoader__.load({
           [platform]: {
             configured: true,
             account: accountOf(account),
-            cookieFields: Number(cookieFields) || 0,
+            // xTest / igTest return the account but not the cookie field count,
+            // so keep the count learned from the confirmed login or snapshot.
+            cookieFields: cookieFields === undefined || cookieFields === null || cookieFields === ''
+              ? Number(previous[platform]?.cookieFields) || 0
+              : Number(cookieFields) || 0,
             updatedAt: new Date().toISOString(),
           },
         }))
@@ -2093,7 +2097,7 @@ window.__ModuleLoader__.load({
             setError(result?.message ?? t('actionFailed'))
             return
           }
-          if (result.account !== undefined && result.account !== null) rememberSocialAccount(target.id, result.account)
+          if (result.account !== undefined && result.account !== null) rememberSocialAccount(target.id, result.account, result.cookieFields)
           flash(result.message ?? t('socialVerified'))
           await load(false)
         } catch (problem) {
@@ -3564,6 +3568,7 @@ window.__ModuleLoader__.load({
         remoteDescriptors: buildRemoteDescriptors,
         SOCIAL_LOGIN_PLATFORMS,
         socialAccountView,
+        VideoSettingsSection,
         pickHostDirectory,
       },
     }
