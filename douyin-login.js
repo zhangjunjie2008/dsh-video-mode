@@ -713,9 +713,15 @@ export class DedicatedWindowLogin {
    * the shared loginTimeoutMs budget). Once the user closes the window: decrypt
    * the profile's cookies and let the platform collector decide — candidate
    * when the session cookie is present, otherwise expired asking for a re-login.
+   * A detected candidate is cached on the session and returned again on every
+   * later poll (without re-reading the cookie database) until complete() or
+   * cancel() closes the session: the caller may need several polls while it
+   * re-verifies the account, and tearing the session down on the first
+   * candidate would turn those follow-up polls into a misleading idle error.
    */
   async pollQuietSession(session) {
     if (session.exited) {
+      if (session.pendingCandidate !== undefined) return session.pendingCandidate
       if (session.spawnError !== undefined) {
         const detail = String(session.spawnError?.message ?? session.spawnError)
         await this.closeSession(session, false)
@@ -728,16 +734,19 @@ export class DedicatedWindowLogin {
         /* an unreadable profile is treated as "no login state detected" */
       }
       const collected = this.target.collect(cookies)
-      await this.closeSession(session, false)
       if (collected.hasSession) {
-        return {
+        // Keep the session (and its persistent profile) alive so repeated
+        // polls keep yielding this same candidate until complete()/cancel().
+        session.pendingCandidate = {
           ok: true,
           status: 'candidate',
           cookie: collected.cookie,
           cookieNames: collected.cookieNames,
           userAgent: session.userAgent,
         }
+        return session.pendingCandidate
       }
+      await this.closeSession(session, false)
       return { ok: false, status: 'expired', message: this.target.messages.noSessionAfterClose }
     }
     if (Date.now() - session.openedAt > this.loginTimeoutMs) {
@@ -802,8 +811,10 @@ export class DouyinBrowserLogin extends DedicatedWindowLogin {
  * readLoginWindowSettings(). Same start/poll/cancel/complete contract as Douyin,
  * but in quiet mode: no CDP debugging port; start() returns waiting right away
  * and poll() yields candidate/expired only after the user closes the window
- * (cookies are then decrypted from the persistent profile). An empty profileDir
- * falls back to defaultLoginProfileDir() instead of a throwaway temp profile.
+ * (cookies are then decrypted from the persistent profile). A detected
+ * candidate stays pollable until complete()/cancel() so the caller can retry
+ * account verification. An empty profileDir falls back to
+ * defaultLoginProfileDir() instead of a throwaway temp profile.
  */
 export class SocialBrowserLogin extends DedicatedWindowLogin {
   constructor(platform, options = {}) {

@@ -353,7 +353,7 @@ test('quiet poll(): window close + session cookie in profile → candidate; with
       assert.ok(result.cookieNames.includes(sessionCookie.name))
       assert.ok(result.cookieNames.includes(extra.name))
       assert.match(result.cookie, new RegExp(`${sessionCookie.name}=${sessionCookie.value}`, 'u'))
-      await login.complete() // after the window closed this is a safe no-op
+      await login.complete() // closes the session that still holds the candidate
       assert.equal((await login.poll()).status, 'idle')
     }
     // No session cookie → expired with the re-login hint.
@@ -490,4 +490,158 @@ test('quiet poll() reads a real v10 profile from disk after the window closes (f
   assert.match(result.cookie, /auth_token=disk-synthetic-token/u)
   assert.match(result.cookie, /ct0=disk-synthetic-csrf/u)
   assert.ok(!result.cookieNames.includes('sessionid'), 'IG cookies must not leak into the X candidate')
+})
+
+/* --------------------------- quiet candidate survives re-verification polls */
+
+test('quiet poll(): the candidate stays pollable with the same cookie until complete()', async (t) => {
+  for (const platform of ['x', 'instagram']) {
+    const { dir, exe } = await makeStubBrowser(t)
+    const fake = makeFakeSpawn()
+    const profileDir = join(dir, 'profile')
+    const sessionCookie =
+      platform === 'x'
+        ? cookie({ name: 'auth_token', value: 'synthetic-tok', domain: '.x.com' })
+        : cookie({ name: 'sessionid', value: 'synthetic-sess', domain: '.instagram.com' })
+    let reads = 0
+    const login = new SocialBrowserLogin(platform, {
+      profileDir,
+      browserPath: exe,
+      spawn: fake.impl,
+      cookieReader: async () => {
+        reads += 1
+        return [sessionCookie]
+      },
+    })
+    await login.start()
+    closeWindow(fake)
+    const first = await login.poll()
+    assert.equal(first.ok, true)
+    assert.equal(first.status, 'candidate')
+    assert.match(first.cookie, new RegExp(`${sessionCookie.name}=${sessionCookie.value}`, 'u'))
+    // anchor.js re-verifies the account and polls again while "verifying":
+    // the second poll must yield the very same candidate, not idle/expired.
+    const second = await login.poll()
+    assert.equal(second.ok, true, 'second poll must not drop to idle/expired')
+    assert.equal(second.status, 'candidate')
+    assert.equal(second.cookie, first.cookie)
+    assert.deepEqual(second.cookieNames, first.cookieNames)
+    assert.equal(reads, 1, 'the cached candidate must not re-decrypt the cookie database')
+    assert.notEqual(login.session, undefined, 'session must stay alive until complete()/cancel()')
+    await login.complete()
+    assert.equal((await login.poll()).status, 'idle')
+    assert.equal(existsSync(profileDir), true, 'complete() must keep the persistent profile')
+  }
+})
+
+test('quiet poll(): cancel() discards a cached candidate and keeps the persistent profile', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const profileDir = join(dir, 'profile')
+  const login = new SocialBrowserLogin('instagram', {
+    profileDir,
+    browserPath: exe,
+    spawn: fake.impl,
+    cookieReader: async () => [cookie({ name: 'sessionid', value: 'synthetic-sess', domain: '.instagram.com' })],
+  })
+  await login.start()
+  closeWindow(fake)
+  assert.equal((await login.poll()).status, 'candidate')
+  const cancelled = await login.cancel()
+  assert.equal(cancelled.ok, true)
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal((await login.poll()).status, 'idle')
+  assert.equal(existsSync(profileDir), true)
+})
+
+test('quiet poll(): close without a session cookie expires once, then the session is gone', async (t) => {
+  for (const platform of ['x', 'instagram']) {
+    const { dir, exe } = await makeStubBrowser(t)
+    const fake = makeFakeSpawn()
+    const extra =
+      platform === 'x'
+        ? cookie({ name: 'ct0', value: 'csrf', domain: '.x.com' })
+        : cookie({ name: 'csrftoken', value: 'csrf', domain: '.instagram.com' })
+    const login = new SocialBrowserLogin(platform, {
+      profileDir: join(dir, 'profile'),
+      browserPath: exe,
+      spawn: fake.impl,
+      cookieReader: async () => [extra],
+    })
+    await login.start()
+    closeWindow(fake)
+    const first = await login.poll()
+    assert.equal(first.ok, false)
+    assert.equal(first.status, 'expired')
+    assert.equal(first.message, '未检测到登录态，请重新登录')
+    assert.equal((await login.poll()).status, 'idle', 'the expired session must be cleaned up')
+  }
+})
+
+test('quiet poll(): while the window is open poll stays waiting and never reads cookies', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  let reads = 0
+  const login = new SocialBrowserLogin('x', {
+    profileDir: join(dir, 'profile'),
+    browserPath: exe,
+    spawn: fake.impl,
+    cookieReader: async () => {
+      reads += 1
+      return [cookie({ name: 'auth_token', value: 'tok', domain: '.x.com' })]
+    },
+  })
+  await login.start()
+  for (let i = 0; i < 3; i += 1) {
+    const state = await login.poll()
+    assert.equal(state.ok, true)
+    assert.equal(state.status, 'waiting')
+  }
+  assert.equal(reads, 0, 'cookies must only be read after the user closes the window')
+  await login.cancel()
+})
+
+test('quiet poll(): a produced candidate is not destroyed by the loginTimeoutMs budget', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const login = new SocialBrowserLogin('instagram', {
+    profileDir: join(dir, 'profile'),
+    browserPath: exe,
+    spawn: fake.impl,
+    loginTimeoutMs: 40,
+    cookieReader: async () => [cookie({ name: 'sessionid', value: 'synthetic-sess', domain: '.instagram.com' })],
+  })
+  await login.start()
+  closeWindow(fake)
+  await new Promise((done) => setTimeout(done, 60))
+  const first = await login.poll()
+  assert.equal(first.ok, true)
+  assert.equal(first.status, 'candidate')
+  const second = await login.poll()
+  assert.equal(second.status, 'candidate')
+  assert.equal(second.cookie, first.cookie)
+  await login.complete()
+  assert.equal((await login.poll()).status, 'idle')
+})
+
+test('quiet start(): a new login replaces a session that still holds a cached candidate', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const profileDir = join(dir, 'profile')
+  const login = new SocialBrowserLogin('x', {
+    profileDir,
+    browserPath: exe,
+    spawn: fake.impl,
+    cookieReader: async () => [cookie({ name: 'auth_token', value: 'tok', domain: '.x.com' })],
+  })
+  await login.start()
+  closeWindow(fake)
+  assert.equal((await login.poll()).status, 'candidate')
+  const restarted = await login.start()
+  assert.equal(restarted.ok, true)
+  assert.equal(restarted.status, 'waiting')
+  assert.equal(fake.browsers.length, 2, 'start() must close the old session and open a fresh window')
+  assert.equal((await login.poll()).status, 'waiting')
+  assert.equal(existsSync(profileDir), true, 'the persistent profile survives a restart')
+  await login.cancel()
 })
