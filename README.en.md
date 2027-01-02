@@ -2,13 +2,13 @@
 
 [中文](README.md) · [Releases](https://github.com/zhangjunjie2008/dsh-video-mode/releases) · [Issues](https://github.com/zhangjunjie2008/dsh-video-mode/issues)
 
-A DeepSeek Harness **video mode** plugin: turn a pasted video link into an agent workflow that can watch, remember, plan, and carry out tutorials.
+A DeepSeek Harness **video mode** plugin: turn a pasted video link into an agent workflow that can watch, remember, plan, and carry out tutorials, or download X / Instagram videos and images without letting the download URL reach the model.
 
 It adds a **Video mode** to DSH's mode selector. Only agents using that mode get the `watch_video` and `video_notes` tools; standard mode does not pay the image/tool token cost.
 
-**Supported platforms**: Bilibili, Douyin (videos / image posts), **YouTube** (watch, youtu.be, Shorts, live, embed), direct video/audio URLs, and **local video/audio files** (absolute path or `file:///` link). Other web pages currently return title and description only. The top of **Settings → Video mode** shows the same platform list and account notes; YouTube and local files need no sign-in, while Bilibili / Douyin sign-in improves success for restricted content.
+**Supported platforms**: Bilibili, Douyin (videos / image posts), **YouTube** (watch, youtu.be, Shorts, live, embed), direct video/audio URLs, and **local video/audio files** (absolute path or `file:///` link). **X (Twitter) / Instagram videos and images support download-only** (proxy required; public content works anonymously and restricted content can use your login state), not `watch_video` parsing. Other web pages currently return title and description only. The top of **Settings → Video mode** shows the same platform list and account notes; YouTube and local files need no sign-in, while Bilibili / Douyin sign-in improves success for restricted content.
 
-> This is an unofficial community plugin, not affiliated with or endorsed by DeepSeek, Bilibili, Douyin, or their affiliates.
+> This is an unofficial community plugin, not affiliated with or endorsed by DeepSeek, Bilibili, Douyin, X, Instagram, or their affiliates.
 
 ![Cost estimate: built-in DeepSeek model and speech price presets](assets/screenshot-1.png)
 
@@ -23,7 +23,7 @@ Plenty of plugins summarize videos or turn them into notes. dsh-video-mode goes 
 3. **Do and verify** — ask the agent to “do it like that video”; it reads the saved plan back, drives browser, desktop and file tools step by step, and records what passed.
 4. **Keep the record** — notes, steps, timestamps and verification results stay in a local video library that survives sessions and can be exported.
 
-It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct video URLs, and local media files**, and uses DSH's official speech-recognition service for optional narration transcripts.
+It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct video URLs, and local media files**, supports **download-only X / Instagram videos and images**, and uses DSH's official speech-recognition service for optional narration transcripts.
 
 ## Features
 
@@ -51,6 +51,15 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct
 - Limits: YouTube hot comments/danmaku are not read; videos requiring sign-in, age verification, membership or region access may return only metadata or fail clearly. The plugin does not bypass YouTube restrictions. YouTube endpoints change; the bundled yt-dlp is pinned, so point `DSH_VIDEO_MODE_YTDLP` at a newer version or update the plugin.
 - Privacy: YouTube features contact `youtube.com`, `googlevideo.com`, `ytimg.com` and related third-party hosts directly; your proxy/VPN rules apply. The bundled yt-dlp is third-party software under the Unlicense (see `THIRD_PARTY_NOTICES.md`).
 
+### X / Instagram video and image downloads
+
+- **Usage**: paste an `x.com` / `twitter.com` status link or an Instagram `/p/`, `/reel/`, `/reels/`, or `/tv/` post link and explicitly ask to “download this”, “download only”, or “download it for me”. These links use the `download_video` download-only flow; **they are not `watch_video` parsing platforms**. Downloading never reads the post, extracts frames, transcribes, or writes to the video library just to save the media.
+- **Videos and images**: X videos can be downloaded at up to **4K** when offered by the source, and Instagram videos at up to **1080×1920** (portrait; separate audio/video streams require local FFmpeg for muxing). Use `quality: '2160p'` or `'best'` to prefer the highest available quality. X images are saved as **originals** through the `pbs.twimg.com` `name=orig` URL. Instagram images use the public media redirect, capped at 1080px (the IG feed limit, **not the original uploaded file**); carousel posts currently download the first image only. Image posts do not support `audioOnly`.
+- **What watermark-free means**: when the source offers a watermark-free media file, the plugin saves it directly and adds no watermark. A watermark already burned into the picture, or present in the only stream offered by the player, remains in the download; the plugin does not erase it with image processing. Actual resolution, media type and availability depend on the source, post type and account permissions.
+- **A proxy is required**: X / Instagram downloads need an **HTTP/HTTPS proxy** that can reach those platforms. Set `DSH_VIDEO_MODE_PROXY=http://127.0.0.1:<port>` (`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` are also honored), or use the automatically detected Windows system proxy. With a SOCKS-only proxy, enable its HTTP mixed port. Without a usable proxy the error clearly reports an unreachable network rather than incorrectly asking you to sign in.
+- **Public content needs no sign-in**: anonymously accessible content downloads without an account. For private-account, age-restricted, login-walled or other restricted content that your own account is authorized to access, click **Log in** on the X or Instagram card under **Settings → Video mode → Accounts**. The plugin opens a **dedicated browser window** where you sign in once, then automatically reads the cookies over local CDP and stores them in DSH's credential store for later downloads. Anonymous public downloads are unaffected by whether you sign in.
+- **No access-control bypass**: login state only uses the permissions your own account already has; it does not make every private, paid or region-restricted post downloadable. The plugin does not bypass CAPTCHAs, 2FA, DRM or platform authentication. You must complete those challenges yourself, and DRM-protected content is not cracked.
+
 ### Local video / audio files
 
 - Pass the **absolute path** of a local video or audio file to `watch_video`, for example `C:\Videos\demo.mp4`, `/home/me/demo.mkv`, or a `file:///C:/Videos/demo.mp4` / `file:///home/me/demo.mkv` link; quoted paths work too. **Relative paths are not supported** — provide an absolute path. A missing path, a directory, or an unsupported extension produces a clear error.
@@ -63,6 +72,7 @@ It focuses on **Bilibili, Douyin (including Douyin image posts), YouTube, direct
 ### Download only (no parsing) and the download directory
 
 - When you explicitly ask to download (“download this video”, “download only”, “download it for me”), the agent **does not probe or read anything**: it does not call `watch_video` (not even `probeOnly`), does not read the title, duration, description, captions, comments, frames, or fees, and directly calls `download_video` to save the file to the download directory. After downloading it only reports the saved path, file name and size.
+- **Download privacy red line: the URL never enters the model.** When a user message contains both a video URL and an affirmative download intent (“download”, “download only”, “download it for me”), the Host's `agent/pre-step` hook strips the URL before the message reaches the model, performs the download directly in the backend, and replaces the original message with a minimal result placeholder. The model sees only the remaining non-URL user text, saved directory, file name, size, or a sanitized error — **never the URL or video metadata**. Negations (“do not download”) and questions (“can you download it?”) do not trigger this path; parse requests continue through the normal parsing flow.
 - Only when you send a bare link without saying whether to parse or download does the agent first probe with `watch_video({url, probeOnly:true})`, report duration and estimated cost, and ask you to choose explicitly:
   - **Parse the video**: call `watch_video` to extract frames / read captions / transcribe (per parse level and settings) and write the video library / knowledge base; this may spend model tokens and speech fees.
   - **Download only**: call `download_video` to save the original file to the download directory. It does **not** read the content, extract frames, transcribe, parse, or write to the video library / knowledge base.
@@ -103,7 +113,7 @@ The video library automatically indexes each video's transcript chunks, summary,
 
 ### Settings page
 
-Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, enable or choose a speech provider and viewing preferences, choose DeepSeek model/speech price presets or custom rates, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
+Under **Settings → Video mode** you can sign in to Bilibili by QR or to Douyin with a browser-assisted QR flow, and open dedicated X / Instagram browser windows to sign in once and save cookies automatically for restricted downloads (public content still needs no sign-in). You can also enable or choose a speech provider and viewing preferences, choose DeepSeek model/speech price presets or custom rates, manage and migrate the local library, clear cached frames/transcripts, export notes, and run read-only `agent-desktop` diagnostics. When no speech service is detected, the settings page shows the exact enablement steps.
 
 Both the **video library directory** and **download directory** inputs have a single **folder icon** on the right. Clicking it opens the built-in directory browser dialog **positioned at the currently selected folder**, where you can:
 
@@ -226,10 +236,10 @@ Which operation tools are used depends on what is installed in the current DSH p
 |---|---|---|
 | FFmpeg / ffprobe | Frame extraction, audio extraction, duration probing; merging split streams, muxing HLS and MP3 conversion during downloads | No — install and put on `PATH` |
 | Speech-to-text provider | Narration transcription | No — enable it under **Plugins → Experimental → Voice input**, or install another plugin that provides `speechToText`; see “Enable narration transcription” |
-| Edge / Chrome | Browser-assisted Douyin sign-in; headless media-stream sniffing fallback for tricky download sites | No — uses a locally installed browser |
+| Edge / Chrome | Browser-assisted Douyin sign-in; dedicated X / Instagram login windows and cookie reading; headless media-stream sniffing fallback for tricky download sites | No — uses a locally installed browser |
 | `dsh-ego-browser` | Browser automation tools | No — separate DSH plugin |
 | `agent-desktop` | Native desktop MCP | No — install separately |
-| `yt-dlp` | YouTube metadata, formats and captions | **Yes** — bundled (Windows `.exe`; macOS/Linux Python zipapp requiring `python3`; can be overridden with `DSH_VIDEO_MODE_YTDLP`) |
+| `yt-dlp` | YouTube metadata, formats and captions; X / Instagram video downloads and general-site downloads | **Yes** — bundled (Windows `.exe`; macOS/Linux Python zipapp requiring `python3`; can be overridden with `DSH_VIDEO_MODE_YTDLP`) |
 | `python3` | Runs the bundled yt-dlp zipapp on macOS/Linux | No — use a system yt-dlp or let the native fallback handle it if absent |
 
 Video mode **does not bundle** `agent-desktop`; it is only the optional backend for native desktop actions. Without it, video watching, transcription, plans and browser/file tools still work — only native window control is unavailable.
@@ -259,11 +269,12 @@ If it is missing, desktop tools are skipped and the settings page reports them u
 ## Privacy and network access
 
 - No telemetry or analytics.
-- Account cookies are stored through DSH's credential store (records `dsh-video-mode/bilibili` and `dsh-video-mode/douyin`), not in settings files, notes, or logs.
-- Browser-assisted Douyin sign-in launches a separate browser window with a temporary profile, reads the resulting cookies over loopback CDP, then closes and removes the temporary profile. CAPTCHAs, 2FA, and account actions stay with the user.
+- Account cookies are stored through DSH's credential store (records `dsh-video-mode/bilibili`, `dsh-video-mode/douyin`, `dsh-video-mode/x`, and `dsh-video-mode/instagram`), not in settings files, notes, or logs, and are never returned to the model.
+- Browser-assisted Douyin, X, and Instagram sign-in launches a separate/dedicated browser window with a temporary profile, reads the resulting cookies over loopback CDP, then closes and removes the temporary profile. It does not take over your everyday browser. CAPTCHAs, 2FA, and account actions stay with the user.
+- **Download-link privacy**: for a user message containing both a video URL and explicit download intent, the plugin intercepts it before it reaches the model, strips the URL, and downloads directly in the backend. The model receives only a result placeholder without the URL. URLs in download errors are sanitized too; cookies are used only as download request credentials and never enter model context.
 - Frames, audio, images, transcripts, and notes remain local in the video library, by default `~/.dsh/video-library`.
-- Video features contact Bilibili, Douyin, YouTube, direct media hosts, and other third-party servers as needed. YouTube is accessed through the bundled yt-dlp or native page requests. Local files are read and decoded only on this machine and the original file is never uploaded (only when transcription is enabled with a cloud speech provider are audio chunks sent to that provider; its own terms and billing apply).
-- Download-only saves files to the download directory without writing to the video library / knowledge base; it still makes network requests to the source site, and configured Bilibili / Douyin cookies are used only in a temporary cookie file for that download and removed afterwards; temporary sniffer browser profiles are also removed when the download finishes.
+- Video features contact Bilibili, Douyin, YouTube, X, Instagram, direct media hosts, and other third-party servers as needed. YouTube is accessed through the bundled yt-dlp or native page requests. X / Instagram access uses your configured proxy. Local files are read and decoded only on this machine and the original file is never uploaded (only when transcription is enabled with a cloud speech provider are audio chunks sent to that provider; its own terms and billing apply).
+- Download-only saves files to the download directory without writing to the video library / knowledge base; it still makes network requests to the source site. Configured Bilibili / Douyin cookies are used only in a temporary cookie file for that download and removed afterwards; X / Instagram cookies are used only as credentials for the corresponding download requests. Temporary sniffer browser profiles are also removed when the download finishes.
 - The directory browser dialog lists local directory names only so you can choose a path and never reads media files inside them; “Open in file manager” only asks DSH to display the folder in the OS file manager.
 - Tutorial execution uses whichever file, shell, browser, or desktop tools are installed in DSH, with the permissions those tools already have.
 
