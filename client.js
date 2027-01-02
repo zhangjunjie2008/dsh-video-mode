@@ -233,6 +233,34 @@ window.__ModuleLoader__.load({
         return { platform: 'vimeo', id, label: `Vimeo · ${id}` }
       }
 
+      // X (Twitter): a status URL is a video / image post. The t.co and
+      // pic.twitter.com shorteners are recognised best-effort; the backend
+      // resolves their final target with a crawler UA before downloading.
+      if (host === 't.co' || host === 'pic.twitter.com') {
+        const code = path.split('/').filter(Boolean)[0]
+        if (code === undefined) return undefined
+        return {
+          platform: 'x',
+          id: code,
+          kind: 'short',
+          label: `X 短链 · ${shortenMiddle(code, 18)}`,
+        }
+      }
+
+      if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
+        const match = path.match(/^\/([^/]+)\/status\/(\d+)(?:\/|$)/u)
+        if (match === null) return undefined
+        return { platform: 'x', id: match[2], label: `X · @${match[1]}/${match[2]}` }
+      }
+
+      // Instagram: /p/, /reel/, /reels/ and /tv/ are post URLs (video or
+      // image). Profiles and other pages stay plain text.
+      if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+        const match = path.match(/^\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/u)
+        if (match === null) return undefined
+        return { platform: 'instagram', id: match[1], label: `Instagram · ${match[1]}` }
+      }
+
       if (DIRECT_VIDEO.test(path)) {
         const filename = path.split('/').filter(Boolean).at(-1) ?? '视频'
         let decoded = filename
@@ -943,13 +971,16 @@ window.__ModuleLoader__.load({
       title: '视频模式',
       subtitle: '设置视频读取、账号、缓存和电脑操作的默认行为。',
       platformsTitle: '支持平台',
-      platformsDesc: '可直接粘贴视频链接、BV 号、抖音分享文案、YouTube 链接，或本地视频 / 音频文件的绝对路径。',
+      platformsDesc: '可直接粘贴视频链接、BV 号、抖音分享文案、YouTube / X / Instagram 链接，或本地视频 / 音频文件的绝对路径。',
       platformTagBilibili: '哔哩哔哩',
       platformTagDouyin: '抖音 · 视频 / 图文',
       platformTagYoutube: 'YouTube',
+      platformTagX: 'X (Twitter) · 视频 / 图片',
+      platformTagInstagram: 'Instagram · 视频 / 图片',
       platformTagLocal: '本地视频 / 音频文件',
       platformTagDirect: '直链视频 / 音频',
       platformsNote: 'YouTube 由插件内置的 yt-dlp 解析，无需在这里登录；B 站 / 抖音登录可提高需要登录的字幕和受限内容的成功率。本地文件请粘贴绝对路径（支持 mp4 / mkv / mov / webm / mp3 / wav / m4a 等），探测和抽帧在本机完成，原文件不会被移动或上传。其它网页目前只读取标题与简介。',
+      platformsProxyNote: 'X 与 Instagram 仅支持匿名「视频 + 图片」下载（走 download_video 纯下载，不解析内容），需代理访问：请配置环境变量 DSH_VIDEO_MODE_PROXY=http://127.0.0.1:端口，或启用系统代理；无代理时会提示「网络不可达」。图片为原图无水印（X 为原画质原图；IG 轮播帖仅首图、最高 1080px）。',
       refresh: '刷新',
       refreshing: '刷新中…',
       loading: '正在加载视频模式设置…',
@@ -1194,6 +1225,8 @@ window.__ModuleLoader__.load({
       platformBilibili: '哔哩哔哩',
       platformDouyin: '抖音',
       platformYoutube: 'YouTube',
+      platformX: 'X (Twitter)',
+      platformInstagram: 'Instagram',
       platformLocal: '本地',
       platformDirect: '直链',
       platformGeneric: '网页',
@@ -1209,9 +1242,12 @@ window.__ModuleLoader__.load({
       platformTagBilibili: 'Bilibili',
       platformTagDouyin: 'Douyin · videos / image posts',
       platformTagYoutube: 'YouTube',
+      platformTagX: 'X (Twitter) · videos / images',
+      platformTagInstagram: 'Instagram · videos / images',
       platformTagLocal: 'Local video / audio file',
       platformTagDirect: 'Direct video / audio',
       platformsNote: 'YouTube is resolved by the bundled yt-dlp and needs no sign-in here. Bilibili / Douyin sign-in improves success for login-required subtitles and restricted content. Local files need an absolute path (mp4 / mkv / mov / webm / mp3 / wav / m4a and more); probing and frame extraction stay on this machine and the original file is never moved or uploaded. Other web pages currently return only title and description.',
+      platformsProxyNote: 'X and Instagram support anonymous "video + image" downloads only (via the download_video pure-download path; content is not analysed) and need a proxy: set the environment variable DSH_VIDEO_MODE_PROXY=http://127.0.0.1:port or enable the system proxy. Without a proxy the download reports "network unreachable". Images are watermark-free originals (X: original quality; IG carousel: first image only, up to 1080px).',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
       loading: 'Loading video mode settings…',
@@ -1456,6 +1492,8 @@ window.__ModuleLoader__.load({
       platformBilibili: 'Bilibili',
       platformDouyin: 'Douyin',
       platformYoutube: 'YouTube',
+      platformX: 'X (Twitter)',
+      platformInstagram: 'Instagram',
       platformLocal: 'Local',
       platformDirect: 'Direct URL',
       platformGeneric: 'Web page',
@@ -1486,6 +1524,8 @@ window.__ModuleLoader__.load({
       if (platform === 'bilibili') return t('platformBilibili')
       if (platform === 'douyin') return t('platformDouyin')
       if (platform === 'youtube') return t('platformYoutube')
+      if (platform === 'x') return t('platformX')
+      if (platform === 'instagram') return t('platformInstagram')
       if (platform === 'local') return t('platformLocal')
       if (platform === 'direct') return t('platformDirect')
       if (platform === 'generic') return t('platformGeneric')
@@ -2177,9 +2217,12 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagBilibili')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagDouyin')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagYoutube')),
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagX')),
+              h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagInstagram')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagLocal')),
               h('span', { className: 'dsh-vm-platform-tag' }, t('platformTagDirect'))),
-            h('p', { className: 'dsh-vm-hint' }, t('platformsNote'))))
+            h('p', { className: 'dsh-vm-hint' }, t('platformsNote')),
+            h('p', { className: 'dsh-vm-hint' }, t('platformsProxyNote'))))
       }
 
       function renderBanners() {
