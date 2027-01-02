@@ -10,6 +10,7 @@ import {
   cookieHeaderToNetscape,
   hasFfmpeg,
   isLocalNetworkUrl,
+  mapYtDlpCookieError,
   mergeCaptionChunks,
   normalizeDownloadQuality,
   parseCaptionBody,
@@ -238,7 +239,7 @@ test('isLocalNetworkUrl detects loopback and private LAN hosts only', () => {
   }
 })
 
-test('Cookie headers convert to Netscape format for Bilibili and Douyin only', () => {
+test('Cookie headers convert to Netscape format for Bilibili, Douyin, X and Instagram', () => {
   const bili = cookieHeaderToNetscape('bilibili', 'Cookie: SESSDATA=abc%2C123; bili_jct=xyz; bad name=nope; empty=')
   assert.ok(bili !== undefined)
   assert.match(bili, /# Netscape HTTP Cookie File/u)
@@ -250,4 +251,34 @@ test('Cookie headers convert to Netscape format for Bilibili and Douyin only', (
   assert.equal(cookieHeaderToNetscape('youtube', 'SID=abc'), undefined)
   assert.equal(cookieHeaderToNetscape('bilibili', ''), undefined)
   assert.equal(cookieHeaderToNetscape('douyin', 'sessionid=abc\ninjected=1'), undefined)
+})
+
+test('cookieHeaderToNetscape emits Secure session rows on .x.com / .instagram.com', () => {
+  const x = cookieHeaderToNetscape('x', 'Cookie: auth_token=token123; ct0=csrf456; guest_id=v1%3A789')
+  assert.ok(x !== undefined)
+  assert.match(x, /# Netscape HTTP Cookie File/u)
+  assert.match(x, /\.x\.com\tTRUE\t\/\tTRUE\t0\tauth_token\ttoken123/u)
+  assert.match(x, /\.x\.com\tTRUE\t\/\tTRUE\t0\tct0\tcsrf456/u)
+  assert.match(x, /\.x\.com\tTRUE\t\/\tTRUE\t0\tguest_id\tv1%3A789/u)
+  const ig = cookieHeaderToNetscape('instagram', 'sessionid=sess%3Aabc; csrftoken=csrf789; ds_user_id=12345')
+  assert.match(ig, /\.instagram\.com\tTRUE\t\/\tTRUE\t0\tsessionid\tsess%3Aabc/u)
+  assert.match(ig, /\.instagram\.com\tTRUE\t\/\tTRUE\t0\tcsrftoken\tcsrf789/u)
+  assert.match(ig, /\.instagram\.com\tTRUE\t\/\tTRUE\t0\tds_user_id\t12345/u)
+  // Empty / unsupported / header-injection inputs stay safe.
+  assert.equal(cookieHeaderToNetscape('x', ''), undefined)
+  assert.equal(cookieHeaderToNetscape('instagram', '   '), undefined)
+  assert.equal(cookieHeaderToNetscape('x', 'auth_token=abc\ninjected=1'), undefined)
+  assert.equal(cookieHeaderToNetscape('facebook', 'c_user=1'), undefined)
+})
+
+test('mapYtDlpCookieError translates locked-database and app-bound failures', () => {
+  const locked = mapYtDlpCookieError('ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271')
+  assert.ok(locked.includes('关闭'), locked)
+  assert.ok(locked.includes('登录窗口'), locked)
+  const appBound = mapYtDlpCookieError('ERROR: Failed to decrypt with DPAPI. See https://github.com/yt-dlp/yt-dlp/issues/10927 for more info')
+  assert.ok(appBound.includes('app-bound'), appBound)
+  assert.ok(appBound.includes('Firefox'), appBound)
+  // Unrelated errors pass through unchanged.
+  assert.equal(mapYtDlpCookieError('ERROR: Video unavailable'), 'ERROR: Video unavailable')
+  assert.equal(mapYtDlpCookieError(''), '')
 })

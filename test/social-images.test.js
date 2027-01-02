@@ -23,6 +23,7 @@ import {
   isSocialImagePost,
   downloadSocialImages,
   parseXSocialPage,
+  parseSocialCookieHeader,
   sanitizeSocialFileName,
   SOCIAL_PROXY_REQUIRED_MESSAGE,
 } from '../social-images.js'
@@ -434,6 +435,99 @@ test('mapSocialQualityForOrientation keeps landscape tiers and remaps portrait X
   assert.equal(mapSocialQualityForOrientation(landscape, '1080p'), '1080p')
   assert.equal(mapSocialQualityForOrientation([], '1080p'), '1080p')
   assert.equal(mapSocialQualityForOrientation(undefined, '720p'), '720p')
+})
+
+/* ------------------------------------------------- login-state (Cookie) path */
+
+test('parseSocialCookieHeader parses pairs, strips the Cookie: prefix and skips invalid ones', () => {
+  assert.deepEqual(parseSocialCookieHeader('Cookie: a=1; b=2'), { a: '1', b: '2' })
+  assert.deepEqual(parseSocialCookieHeader('a=1; bad; =nope; c=3'), { a: '1', c: '3' })
+  assert.deepEqual(parseSocialCookieHeader(''), {})
+  assert.deepEqual(parseSocialCookieHeader(null), {})
+  const collapsed = parseSocialCookieHeader('a=1\nb=2')
+  assert.ok(!JSON.stringify(collapsed).includes('\n'), 'newlines must be stripped (header-injection safety)')
+})
+
+test('downloadSocialImages X attaches the stored Cookie to the page and original-image requests', async () => {
+  await withTempDir(async (dir) => {
+    const fetchImpl = fakeFetch((url) => {
+      if (url.startsWith('https://x.com/')) return { body: realSsrHtml }
+      if (url.startsWith('https://pbs.twimg.com/')) return { headers: { 'content-type': 'image/jpeg' }, body: fakeJpeg() }
+      return undefined
+    })
+    const cookieHeader = 'auth_token=tok123; ct0=csrf456'
+    const result = await downloadSocialImages(NASA_STATUS, {
+      downloadDir: dir,
+      proxy: 'http://127.0.0.1:9',
+      fetchImpl,
+      cookieHeader,
+    })
+    assert.equal(result.files.length, 1)
+    // With a cookie, a real browser-UA attempt goes first and every request carries it.
+    assert.equal(fetchImpl.calls[0].init.headers['user-agent'].startsWith('Mozilla/5.0'), true)
+    for (const call of fetchImpl.calls) {
+      assert.equal(call.init.headers.cookie, cookieHeader)
+    }
+    const pbsCall = fetchImpl.calls.find((call) => call.url.startsWith('https://pbs.twimg.com/'))
+    assert.ok(pbsCall, 'original image must be fetched')
+    assert.equal(pbsCall.init.headers.cookie, cookieHeader)
+  })
+})
+
+test('downloadSocialImages X without a cookie stays anonymous (no Cookie header)', async () => {
+  await withTempDir(async (dir) => {
+    const fetchImpl = fakeFetch((url) => {
+      if (url.startsWith('https://x.com/')) return { body: realSsrHtml }
+      if (url.startsWith('https://pbs.twimg.com/')) return { headers: { 'content-type': 'image/jpeg' }, body: fakeJpeg() }
+      return undefined
+    })
+    await downloadSocialImages(NASA_STATUS, { downloadDir: dir, proxy: 'http://127.0.0.1:9', fetchImpl })
+    for (const call of fetchImpl.calls) {
+      assert.equal(call.init.headers.cookie, undefined)
+    }
+    assert.equal(fetchImpl.calls[0].init.headers['user-agent'], 'Twitterbot/1.0')
+  })
+})
+
+test('downloadSocialImages Instagram attaches Cookie and the x-csrftoken header from csrftoken', async () => {
+  await withTempDir(async (dir) => {
+    const fetchImpl = fakeFetch((url) => {
+      if (url === 'https://www.instagram.com/p/DJ7Gw5eTuWN/media/?size=l') {
+        return { status: 302, headers: { location: IG_FEED_LOCATION } }
+      }
+      if (url.startsWith('https://scontent.cdninstagram.com/')) {
+        return { headers: { 'content-type': 'image/jpeg' }, body: fakeJpeg(8192) }
+      }
+      return undefined
+    })
+    const cookieHeader = 'sessionid=sess%3A1; csrftoken=csrf789; ds_user_id=12345'
+    const result = await downloadSocialImages('https://www.instagram.com/p/DJ7Gw5eTuWN/', {
+      downloadDir: dir,
+      proxy: 'http://127.0.0.1:9',
+      fetchImpl,
+      cookieHeader,
+    })
+    assert.equal(result.files.length, 1)
+    const mediaCall = fetchImpl.calls.find((call) => call.url.includes('/media/?size=l'))
+    assert.equal(mediaCall.init.headers.cookie, cookieHeader)
+    assert.equal(mediaCall.init.headers['x-csrftoken'], 'csrf789')
+    assert.ok(result.notes.some((note) => note.includes('x-csrftoken')))
+  })
+})
+
+test('isSocialImagePost IG probe carries the login cookie and x-csrftoken', async () => {
+  const fetchImpl = fakeFetch((url) => {
+    if (url.includes('/media/?size=l')) return { status: 302, headers: { location: IG_FEED_LOCATION } }
+    return undefined
+  })
+  const kind = await isSocialImagePost('https://www.instagram.com/p/DJ7Gw5eTuWN/', {
+    fetchImpl,
+    proxy: 'http://127.0.0.1:9',
+    cookieHeader: 'sessionid=s; csrftoken=csrfX',
+  })
+  assert.equal(kind, 'instagram-image')
+  assert.equal(fetchImpl.calls[0].init.headers.cookie, 'sessionid=s; csrftoken=csrfX')
+  assert.equal(fetchImpl.calls[0].init.headers['x-csrftoken'], 'csrfX')
 })
 
 /* ----------------------------------------------------------------- optional live */

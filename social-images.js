@@ -23,8 +23,10 @@
  * from mainland China. Proxy detection reuses youtube.js (DSH_VIDEO_MODE_PROXY,
  * HTTP(S)_PROXY/ALL_PROXY, Windows system proxy). Without a proxy we report
  * "network unreachable, please configure a proxy" — never "login required".
- * Only public content is downloaded anonymously; no DRM, login wall or
- * captcha is bypassed.
+ * Public content is downloaded anonymously by default. When the user has signed
+ * in via the dedicated login window, their own stored Cookie is attached so
+ * restricted content they are authorized to access can be fetched (Instagram
+ * also gets the x-csrftoken header). No DRM, login wall or captcha is bypassed.
  */
 import { existsSync } from 'node:fs'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
@@ -48,6 +50,48 @@ const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const MAX_IMAGE_BYTES = 64 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 30000
+
+/**
+ * Parse a raw Cookie header into a name→value object. Tolerant of a leading
+ * "Cookie:" prefix and stray newlines; empty/invalid pairs are skipped. Cookie
+ * values are credentials: they are only ever sent as request headers, never
+ * logged or returned to the model.
+ */
+export function parseSocialCookieHeader(header) {
+  const out = {}
+  const text = String(header ?? '')
+    .replace(/^\s*Cookie:\s*/iu, '')
+    .replace(/[\r\n]+/gu, '')
+    .trim()
+  if (text === '') return out
+  for (const part of text.split(';')) {
+    const index = part.indexOf('=')
+    if (index <= 0) continue
+    const name = part.slice(0, index).trim()
+    const value = part.slice(index + 1).trim()
+    if (name !== '' && value !== '') out[name] = value
+  }
+  return out
+}
+
+/**
+ * Extra request headers carrying the user's own stored login state. Instagram
+ * API endpoints additionally require the x-csrftoken header, taken from the
+ * csrftoken cookie. Returns {} when no cookie is configured (anonymous path).
+ */
+function socialAuthHeaders(cookieHeader, platform) {
+  const text = String(cookieHeader ?? '')
+    .replace(/^\s*Cookie:\s*/iu, '')
+    .replace(/[\r\n]+/gu, '')
+    .trim()
+  if (text === '') return {}
+  const headers = { cookie: text }
+  if (platform === 'instagram') {
+    const csrf = parseSocialCookieHeader(text).csrftoken
+    if (typeof csrf === 'string' && csrf !== '') headers['x-csrftoken'] = csrf
+  }
+  return headers
+}
 
 /* -------------------------------------------------------------- URL parsing */
 
@@ -438,7 +482,7 @@ function isShortenerHost(url) {
  * the canonical status URL and resolvedUrl keeps any /photo/N or /video/N
  * suffix the shortener pointed at.
  */
-async function fetchXSocialPage(url, { proxy, fetchImpl, signal }) {
+async function fetchXSocialPage(url, { proxy, fetchImpl, signal, cookieHeader }) {
   let pageUrl = url
   let resolvedUrl = url
   if (isShortenerHost(pageUrl)) {
@@ -470,13 +514,23 @@ async function fetchXSocialPage(url, { proxy, fetchImpl, signal }) {
   const user = parsedUrl.pathname.match(/^\/([^/]+)\/status\//u)?.[1] ?? 'i'
   const canonical = `https://x.com/${user}/status/${statusId}`
 
-  let lastStatus = 0
+  const auth = socialAuthHeaders(cookieHeader, 'x')
+  // With a stored login cookie, try a real browser UA + Cookie first (needed for
+  // restricted tweets); then fall back to the crawler UAs that yield public SSR.
+  const attempts = []
+  if (Object.keys(auth).length > 0) {
+    attempts.push({ 'user-agent': BROWSER_USER_AGENT, accept: 'text/html,application/xhtml+xml,*/*', ...auth })
+  }
   for (const userAgent of CRAWLER_USER_AGENTS) {
+    attempts.push({ 'user-agent': userAgent, accept: 'text/html,application/xhtml+xml,*/*', ...auth })
+  }
+  let lastStatus = 0
+  for (const headers of attempts) {
     const response = await socialRequest(canonical, {
       proxy,
       fetchImpl,
       signal,
-      headers: { 'user-agent': userAgent, accept: 'text/html,application/xhtml+xml,*/*' },
+      headers,
       timeoutMs: REQUEST_TIMEOUT_MS,
       maxBytes: 8 * 1024 * 1024,
     })
@@ -532,7 +586,7 @@ function classifyIgMediaLocation(location) {
  * '' = force no proxy. opts.fetchImpl injects a fetch-compatible function for
  * tests. opts.signal forwards cancellation.
  */
-export async function isSocialImagePost(url, { fetchImpl, proxy, signal } = {}) {
+export async function isSocialImagePost(url, { fetchImpl, proxy, signal, cookieHeader } = {}) {
   const platform = detectSocialPlatform(url)
   if (platform === null) return 'unknown'
   const activeProxy = proxy === undefined ? resolveYoutubeProxy() : proxy || undefined
@@ -548,7 +602,7 @@ export async function isSocialImagePost(url, { fetchImpl, proxy, signal } = {}) 
         proxy: activeProxy,
         fetchImpl,
         signal,
-        headers: { 'user-agent': BROWSER_USER_AGENT, accept: '*/*' },
+        headers: { 'user-agent': BROWSER_USER_AGENT, accept: '*/*', ...socialAuthHeaders(cookieHeader, 'instagram') },
         redirect: 'manual',
         timeoutMs: 20000,
         maxBytes: 64 * 1024,
@@ -566,7 +620,7 @@ export async function isSocialImagePost(url, { fetchImpl, proxy, signal } = {}) 
   if (/\/video\/\d+/u.test(path)) return 'video'
   if (!canProbe) return 'unknown'
   try {
-    const page = await fetchXSocialPage(url, { proxy: activeProxy, fetchImpl, signal })
+    const page = await fetchXSocialPage(url, { proxy: activeProxy, fetchImpl, signal, cookieHeader })
     // A resolved shortener may already carry an authoritative suffix.
     const resolvedPath = parseHttpUrl(page.resolvedUrl)?.pathname ?? ''
     if (/\/photo\/\d+/u.test(resolvedPath)) return 'x-image'
@@ -626,8 +680,8 @@ async function placeImageFile(buffer, directory, desiredName) {
   return target
 }
 
-async function downloadXImages(url, { directory, proxy, fetchImpl, signal }) {
-  const page = await fetchXSocialPage(url, { proxy, fetchImpl, signal })
+async function downloadXImages(url, { directory, proxy, fetchImpl, signal, cookieHeader }) {
+  const page = await fetchXSocialPage(url, { proxy, fetchImpl, signal, cookieHeader })
   const { title, author, mediaIds, hasVideo } = page.parsed
   if (mediaIds.length === 0) {
     throw new Error(
@@ -647,7 +701,7 @@ async function downloadXImages(url, { directory, proxy, fetchImpl, signal }) {
       proxy,
       fetchImpl,
       signal,
-      headers: { 'user-agent': BROWSER_USER_AGENT, accept: 'image/*,*/*' },
+      headers: { 'user-agent': BROWSER_USER_AGENT, accept: 'image/*,*/*', ...socialAuthHeaders(cookieHeader, 'x') },
       timeoutMs: 120000,
     })
     if (response.status < 200 || response.status >= 300) {
@@ -673,15 +727,16 @@ async function downloadXImages(url, { directory, proxy, fetchImpl, signal }) {
   }
 }
 
-async function downloadInstagramImage(url, { directory, proxy, fetchImpl, signal }) {
+async function downloadInstagramImage(url, { directory, proxy, fetchImpl, signal, cookieHeader }) {
   const code = igShortcode(url)
   if (code === undefined) throw new Error('这个 Instagram 链接里没有找到帖子 shortcode')
+  const auth = socialAuthHeaders(cookieHeader, 'instagram')
   const mediaUrl = `https://www.instagram.com/p/${code}/media/?size=l`
   const response = await socialRequest(mediaUrl, {
     proxy,
     fetchImpl,
     signal,
-    headers: { 'user-agent': BROWSER_USER_AGENT, accept: 'image/*,*/*' },
+    headers: { 'user-agent': BROWSER_USER_AGENT, accept: 'image/*,*/*', ...auth },
     timeoutMs: 120000,
   })
   if (response.status === 404 || response.status === 400) {
@@ -698,15 +753,19 @@ async function downloadInstagramImage(url, { directory, proxy, fetchImpl, signal
   const ext = imageExtension(response.headers['content-type'], response.url)
   const name = `instagram-${code}${ext}`
   const file = await placeImageFile(response.body, directory, name)
+  const loggedIn = Object.keys(auth).length > 0
+  const notes = [
+    loggedIn
+      ? 'Instagram 图片经 /p/<code>/media/?size=l 直链下载（302 → scontent.cdninstagram.com），已带上你自己的登录 Cookie 与 x-csrftoken 头；最高 1080px（IG feed 上限），不是原始上传文件。'
+      : 'Instagram 图片经公开直链 /p/<code>/media/?size=l 匿名下载（302 → scontent.cdninstagram.com）；最高 1080px（IG feed 上限），不是原始上传文件。',
+    '若该帖是轮播（多图）帖，此接口只返回首图，本次仅下载了首图；其余图片需登录态接口才能获取，未绕过登录墙。',
+  ]
   return {
     files: [file],
     platform: 'instagram',
     title: `Instagram 帖子 ${code}`,
     author: '',
-    notes: [
-      'Instagram 图片经公开直链 /p/<code>/media/?size=l 匿名下载（302 → scontent.cdninstagram.com）；最高 1080px（IG feed 上限），不是原始上传文件。',
-      '若该帖是轮播（多图）帖，此公开接口只返回首图，本次仅下载了首图；其余图片需登录才能获取，未绕过登录墙。',
-    ],
+    notes,
   }
 }
 
@@ -724,11 +783,15 @@ async function downloadInstagramImage(url, { directory, proxy, fetchImpl, signal
  * - fetchImpl: optional fetch-compatible injection for tests.
  * - quality: accepted for signature compatibility; images are always fetched
  *   at original/best available quality, so it does not change the result.
+ * - cookieHeader: optional raw Cookie header from the user's stored login
+ *   (dedicated-window sign-in). When present it is attached to the page/image
+ *   requests so restricted content the user is authorized to see can be fetched;
+ *   Instagram requests also carry the x-csrftoken header. Anonymous by default.
  *
  * Returns { files: string[], platform: 'x'|'instagram', title, author, notes: string[] }.
  */
 export async function downloadSocialImages(url, opts = {}) {
-  const { downloadDir, proxy, fetchImpl, signal } = opts
+  const { downloadDir, proxy, fetchImpl, signal, cookieHeader } = opts
   const platform = detectSocialPlatform(url)
   if (platform === null) throw new Error('这不是可识别的 X/Instagram 帖子链接')
   if (typeof downloadDir !== 'string' || downloadDir.trim() === '') throw new Error('下载目录不能为空')
@@ -736,6 +799,6 @@ export async function downloadSocialImages(url, opts = {}) {
   if (typeof fetchImpl !== 'function' && !activeProxy) throw new Error(SOCIAL_PROXY_REQUIRED_MESSAGE)
   const directory = downloadDir.trim()
   await mkdir(directory, { recursive: true })
-  if (platform === 'x') return downloadXImages(url, { directory, proxy: activeProxy, fetchImpl, signal })
-  return downloadInstagramImage(url, { directory, proxy: activeProxy, fetchImpl, signal })
+  if (platform === 'x') return downloadXImages(url, { directory, proxy: activeProxy, fetchImpl, signal, cookieHeader })
+  return downloadInstagramImage(url, { directory, proxy: activeProxy, fetchImpl, signal, cookieHeader })
 }
