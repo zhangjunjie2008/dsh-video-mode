@@ -152,12 +152,13 @@ async function clearLibraryCache(scope) {
   return touched
 }
 
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
   const credentials = ctx.credentials
   const settingsStore = new VideoSettingsStore()
   const douyinBrowserLogin = new DouyinBrowserLogin()
   let douyinCandidateSince = 0
   setLibraryRoot(settingsStore.get().libraryDir)
+  const socialLoginFactory = config.createSocialBrowserLogin ?? createSocialBrowserLogin
 
   function resetDouyinCandidate() {
     douyinCandidateSince = 0
@@ -183,7 +184,7 @@ export function apply(ctx) {
     async function start() {
       resetCandidate()
       const options = readLoginWindowSettings(settingsStore.get())
-      browserLogin = createSocialBrowserLogin(platform, options)
+      browserLogin = socialLoginFactory(platform, options)
       return browserLogin.start()
     }
 
