@@ -1,6 +1,6 @@
 {
   "name": "dsh-video-mode",
-  "version": "1.23.0",
+  "version": "1.23.1",
   "type": "module",
   "description": "Video mode for DSH: watch Bilibili, Douyin and YouTube videos, plan and execute tutorials, download watermark-free X/Instagram media when available, keep download URLs out of the model, and optionally sign in for restricted content.",
   "license": "MIT",
