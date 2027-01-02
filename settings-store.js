@@ -2,10 +2,10 @@
  * Persistent preferences for the video mode. Secrets never belong here: they
  * are stored as DSH credential records by the host service.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, parse, relative, resolve } from 'node:path'
 import { DEFAULT_DOWNLOAD_DIR, DEFAULT_LIBRARY_ROOT, normalizeDownloadDir, normalizeLibraryDir } from './library-dir.js'
 import {
   DEFAULT_MODEL_PRICING_PRESET,
@@ -32,10 +32,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
   desktopEnabled: true,
   libraryDir: DEFAULT_LIBRARY_ROOT,
   downloadDir: DEFAULT_DOWNLOAD_DIR,
+  loginBrowser: 'edge',
+  loginProfileDir: null,
 })
 
 const FRAME_CHOICES = new Set([8, 12, 16])
 const DENSITY_CHOICES = new Set(['auto', 'fine'])
+/** Browser used for the dedicated login window (X / Instagram). */
+export const LOGIN_BROWSERS = Object.freeze(['edge', 'chrome'])
+const LOGIN_BROWSER_CHOICES = new Set(LOGIN_BROWSERS)
 /** How thoroughly a video is parsed by default; chosen by the user in the composer. */
 export const PARSE_LEVELS = Object.freeze(['auto', 'standard', 'dense', 'efficient'])
 const TRANSCRIBE_CHOICES = new Set(['off', 'auto', 'always'])
@@ -46,6 +51,59 @@ function normalizePrice(value) {
   if (value === null || value === undefined || value === '') return null
   const number = Number(value)
   return Number.isFinite(number) && number >= 0 ? number : null
+}
+
+function comparable(path) {
+  const value = resolve(path)
+  return process.platform === 'win32' ? value.toLowerCase() : value
+}
+
+function samePath(left, right) {
+  return comparable(left) === comparable(right)
+}
+
+function isWithin(parent, child) {
+  const rel = relative(comparable(parent), comparable(child))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+/**
+ * Validate the optional persistent browser profile directory for the login
+ * window. Same safety rules as the download directory: absolute path only,
+ * never a drive root, the user's home (or an ancestor of it), .dsh itself,
+ * a system/program directory, or an existing file.
+ */
+export function normalizeLoginProfileDir(value) {
+  const label = '登录窗口 profile 目录'
+  if (typeof value !== 'string') throw new Error(`${label}必须是文本`)
+  let text = value.trim()
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1).trim()
+  if (text === '') throw new Error(`${label}不能为空`)
+  if (text.length > 1024) throw new Error(`${label}太长了`)
+  if (!isAbsolute(text)) throw new Error(`${label}必须是完整的绝对路径，例如 D:\\DSH\\browser-profile`)
+  const path = resolve(text)
+  if (samePath(path, parse(path).root)) throw new Error(`不能把整个磁盘根目录设为${label}`)
+
+  const home = resolve(homedir())
+  if (isWithin(path, home)) throw new Error(`不能把用户主目录或其上级目录设为${label}`)
+  if (samePath(path, join(home, '.dsh'))) throw new Error(`请使用专用子目录，不能直接用 .dsh 目录作为${label}`)
+
+  const protectedRoots = [
+    process.env.SystemRoot,
+    process.env.WINDIR,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.ProgramData,
+  ]
+  for (const root of protectedRoots) {
+    if (typeof root === 'string' && root !== '' && isWithin(root, path)) {
+      throw new Error(`不能把系统目录或程序目录设为${label}`)
+    }
+  }
+  if (existsSync(path) && !statSync(path).isDirectory()) {
+    throw new Error(`${label}指向了一个文件，请填写目录`)
+  }
+  return path
 }
 
 export function normalizeSettings(value) {
@@ -67,6 +125,20 @@ export function normalizeSettings(value) {
       settings.downloadDir = normalizeDownloadDir(source.downloadDir)
     } catch {
       /* an unavailable custom download directory falls back to the default */
+    }
+  }
+  if (LOGIN_BROWSER_CHOICES.has(source.loginBrowser)) settings.loginBrowser = source.loginBrowser
+  if (source.loginProfileDir === null || source.loginProfileDir === undefined) {
+    settings.loginProfileDir = null
+  } else if (typeof source.loginProfileDir === 'string') {
+    if (source.loginProfileDir.trim() === '') {
+      settings.loginProfileDir = null
+    } else {
+      try {
+        settings.loginProfileDir = normalizeLoginProfileDir(source.loginProfileDir)
+      } catch {
+        /* an unsafe or unavailable profile directory falls back to a temporary one */
+      }
     }
   }
   for (const field of BOOLEAN_FIELDS) {
@@ -112,6 +184,12 @@ export function validateSettingsPatch(patch) {
       accepted[key] = normalizeLibraryDir(value)
     } else if (key === 'downloadDir') {
       accepted[key] = normalizeDownloadDir(value)
+    } else if (key === 'loginBrowser') {
+      if (!LOGIN_BROWSER_CHOICES.has(value)) throw new Error('登录窗口浏览器必须是 edge 或 chrome')
+      accepted[key] = value
+    } else if (key === 'loginProfileDir') {
+      accepted[key] =
+        value === null || (typeof value === 'string' && value.trim() === '') ? null : normalizeLoginProfileDir(value)
     } else if (key === 'modelPricingPreset') {
       if (!Object.hasOwn(MODEL_PRICING, value)) throw new Error('模型价格预设无效')
       accepted[key] = value
