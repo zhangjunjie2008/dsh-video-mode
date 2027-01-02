@@ -1,9 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DEFAULT_SETTINGS, normalizeSettings, validateSettingsPatch } from '../settings-store.js'
+import { dirname, join, parse } from 'node:path'
+import {
+  DEFAULT_SETTINGS,
+  normalizeLoginProfileDir,
+  normalizeSettings,
+  validateSettingsPatch,
+} from '../settings-store.js'
 
 test('settings normalization keeps only supported values', () => {
   assert.deepEqual(normalizeSettings({}), { ...DEFAULT_SETTINGS })
@@ -93,4 +98,57 @@ test('settings patches validate known fields and the library path', async (t) =>
   assert.throws(() => validateSettingsPatch({ transcribeMode: 'sometimes' }), /off、auto 或 always/u)
   assert.throws(() => validateSettingsPatch({ comments: 'yes' }), /布尔值/u)
   assert.throws(() => validateSettingsPatch(null), /对象/u)
+})
+
+test('login window browser defaults to edge and accepts edge or chrome', () => {
+  assert.equal(DEFAULT_SETTINGS.loginBrowser, 'edge')
+  assert.equal(normalizeSettings({}).loginBrowser, 'edge')
+  assert.equal(normalizeSettings({ loginBrowser: 'chrome' }).loginBrowser, 'chrome')
+  assert.equal(normalizeSettings({ loginBrowser: 'edge' }).loginBrowser, 'edge')
+  assert.equal(normalizeSettings({ loginBrowser: 'firefox' }).loginBrowser, 'edge')
+
+  assert.equal(validateSettingsPatch({ loginBrowser: 'chrome' }).loginBrowser, 'chrome')
+  assert.equal(validateSettingsPatch({ loginBrowser: 'edge' }).loginBrowser, 'edge')
+  assert.throws(() => validateSettingsPatch({ loginBrowser: 'firefox' }), /edge 或 chrome/u)
+  assert.throws(() => validateSettingsPatch({ loginBrowser: '' }), /edge 或 chrome/u)
+  assert.throws(() => validateSettingsPatch({ loginBrowser: null }), /edge 或 chrome/u)
+})
+
+test('persistent login profile directory is optional and follows directory safety rules', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-vm-settings-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const profileDir = join(base, 'browser-profile')
+
+  assert.equal(DEFAULT_SETTINGS.loginProfileDir, null)
+  assert.equal(normalizeSettings({}).loginProfileDir, null)
+  assert.equal(normalizeSettings({ loginProfileDir: profileDir }).loginProfileDir, profileDir)
+  assert.equal(normalizeSettings({ loginProfileDir: `"${profileDir}"` }).loginProfileDir, profileDir)
+  assert.equal(normalizeSettings({ loginProfileDir: null }).loginProfileDir, null)
+  assert.equal(normalizeSettings({ loginProfileDir: '' }).loginProfileDir, null)
+  assert.equal(normalizeSettings({ loginProfileDir: 'relative/profile' }).loginProfileDir, null)
+  assert.equal(normalizeSettings({ loginProfileDir: parse(homedir()).root }).loginProfileDir, null)
+  assert.equal(normalizeLoginProfileDir(` "${profileDir}" `), profileDir)
+
+  assert.equal(validateSettingsPatch({ loginProfileDir: profileDir }).loginProfileDir, profileDir)
+  assert.equal(validateSettingsPatch({ loginProfileDir: null }).loginProfileDir, null)
+  assert.equal(validateSettingsPatch({ loginProfileDir: '' }).loginProfileDir, null)
+  assert.equal(validateSettingsPatch({ loginProfileDir: '   ' }).loginProfileDir, null)
+  assert.equal(validateSettingsPatch({ loginProfileDir: `"${profileDir}"` }).loginProfileDir, profileDir)
+
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: 'relative/profile' }), /绝对路径/u)
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: parse(homedir()).root }), /磁盘根目录/u)
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: homedir() }), /主目录/u)
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: dirname(homedir()) }), /主目录/u)
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: join(homedir(), '.dsh') }), /\.dsh/u)
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: 123 }), /必须是文本/u)
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: 'x'.repeat(1025) }), /太长/u)
+
+  const systemRoot = process.env.SystemRoot ?? process.env.WINDIR
+  if (typeof systemRoot === 'string' && systemRoot !== '') {
+    assert.throws(() => validateSettingsPatch({ loginProfileDir: join(systemRoot, 'dsh-browser-profile') }), /系统目录/u)
+  }
+
+  const filePath = join(base, 'not-a-directory')
+  await writeFile(filePath, 'x', 'utf8')
+  assert.throws(() => validateSettingsPatch({ loginProfileDir: filePath }), /指向了一个文件/u)
 })
