@@ -1087,8 +1087,324 @@ function renderNotes(value) {
   return [{ type: 'text', text: lines.join('\n') }]
 }
 
+// ---------------------------------------------------------------------------
+// Download privacy red-line (pre-step hook).
+//
+// 方案B + 分流方式1：只有当用户明确表达「下载 / 只下载 / 帮我下载 / download」
+// 这类肯定祈使时才直接下载；其余（含否定与疑问）一律原样放行给模型。逐条用户
+// 消息独立判定：命中「视频 URL + 下载意图」的那条剥除 URL 直接调 downloadVideoMedia、
+// 模型只见结果占位文本（URL 不外泄）；未命中的消息原样保留交给模型。
+// ---------------------------------------------------------------------------
+
+/** A raw http(s) URL candidate inside free text (mirrors the client detector). */
+const VIDEO_URL_PATTERN = /https?:\/\/[^\s<>"'`，。！？、；：）】》」』】]+/giu
+const VIDEO_URL_TRAILING = /[.,;:!?)\]}"']+$/u
+const DIRECT_VIDEO_FILE = /\.(?:mp4|m4v|webm|mov|mkv|avi|flv|m3u8)$/iu
+
+const DOWNLOAD_KEYWORD = /下载|download/iu
+// 疑问句式：吗 / ？ / 能不能 / 是否 / 可以吗 / 怎么（下载）/ 如何（下载）。
+const DOWNLOAD_QUESTION = /[?？]|吗|能不能|是否|可以吗|怎么|如何/u
+// 词级否定。单字「非/否/别」因「非常/否则/特别/分别」误伤已移除，改为词级形式；
+// 「别下载」用负向后顾排除「分别/特别」这类含「别」的普通词；另补「不能/无法/禁止/
+// 不允许/不许/不可/下载不了」等带「下载」却非祈使的表述，以及英文 no/not/never/
+// don't/can't download。
+const DOWNLOAD_NEGATION = /不要|不用|无需|不必|无须|不下载|(?<![分特])别下载|不能下载|无法下载|下载不了|禁止下载|不允许下载|不许下载|不可下载|don'?t\s+download|do\s+not\s+download|can'?t\s+download|cannot\s+download|not\s+download|no\s+download|never\s+download/iu
+
+/**
+ * Synchronously classify a URL as a supported video link. Mirrors the client
+ * bundle's `describeVideoUrl`, so the pre-step sees exactly the links the
+ * composer turns into video reference chips. Returns `undefined` for anything
+ * that is not a video URL (articles, notes, images, search pages, …).
+ */
+export function describeVideoUrl(raw) {
+  let url
+  try {
+    url = new URL(String(raw ?? ''))
+  } catch {
+    return undefined
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
+  const host = url.hostname.toLowerCase().replace(/^(?:www|m)\./u, '')
+  const path = url.pathname
+
+  if (host === 'bilibili.com' || host.endsWith('.bilibili.com')) {
+    if (/^\/video\/BV[0-9A-Za-z]{10}(?:\/|$)/u.test(path)) {
+      return { platform: 'bilibili', id: path.match(/BV[0-9A-Za-z]{10}/u)?.[0] }
+    }
+    const av = path.match(/^\/video\/av(\d{1,12})(?:\/|$)/iu)
+    if (av !== null) return { platform: 'bilibili', id: `av${av[1]}` }
+    return undefined
+  }
+  if (host === 'b23.tv') {
+    const code = path.split('/').filter(Boolean)[0]
+    return code === undefined ? undefined : { platform: 'bilibili', id: code, kind: 'short' }
+  }
+  if (host === 'douyin.com' || host.endsWith('.douyin.com') || host === 'iesdouyin.com' || host.endsWith('.iesdouyin.com')) {
+    const video = path.match(/^\/(?:share\/)?video\/(\d{15,20})(?:\/|$)/u)
+    if (video !== null) return { platform: 'douyin', id: video[1] }
+    // /note/ links are image/text posts, not videos.
+    if (/^\/(?:share\/)?note\//iu.test(path)) return undefined
+    if (host === 'v.douyin.com') {
+      const code = path.split('/').filter(Boolean)[0]
+      return code === undefined ? undefined : { platform: 'douyin', id: code, kind: 'short' }
+    }
+    const modalId = url.searchParams.get('modal_id')
+    if (modalId !== null && /^\d{15,20}$/u.test(modalId)) return { platform: 'douyin', id: modalId }
+    return undefined
+  }
+  if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtube-nocookie.com') {
+    let id
+    if (host === 'youtu.be') {
+      id = path.split('/').filter(Boolean)[0]
+    } else if (path === '/watch') {
+      id = url.searchParams.get('v') ?? undefined
+    } else {
+      id = path.match(/^\/(?:shorts|live|embed)\/([0-9A-Za-z_-]{6,})(?:\/|$)/u)?.[1]
+    }
+    if (id === undefined || !/^[0-9A-Za-z_-]{6,}$/u.test(id)) return undefined
+    return { platform: 'youtube', id }
+  }
+  if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+    const id = path.match(/^\/(?:video\/)?(\d+)(?:\/|$)/u)?.[1]
+      ?? path.match(/\/channels\/[^/]+\/(\d+)(?:\/|$)/u)?.[1]
+    if (id === undefined) return undefined
+    return { platform: 'vimeo', id }
+  }
+  if (DIRECT_VIDEO_FILE.test(path)) {
+    const filename = path.split('/').filter(Boolean).at(-1) ?? '视频'
+    let decoded = filename
+    try {
+      decoded = decodeURIComponent(filename)
+    } catch {
+      /* keep the raw basename */
+    }
+    return { platform: 'direct', id: decoded, kind: 'file' }
+  }
+  return undefined
+}
+
+/**
+ * Red-line download-intent test. Only affirmative imperatives count; negation
+ * and questions never trigger a download, and anything else is passed through.
+ */
+export function detectDownloadIntent(text) {
+  if (typeof text !== 'string') return false
+  // Strip URLs first so a "?" inside a URL query (e.g. /watch?v=) is never
+  // mistaken for a question mark, and a "download" inside a URL path is ignored.
+  const value = text.replace(VIDEO_URL_PATTERN, ' ').trim()
+  if (value === '') return false
+  if (!DOWNLOAD_KEYWORD.test(value)) return false
+  if (DOWNLOAD_QUESTION.test(value)) return false
+  if (DOWNLOAD_NEGATION.test(value)) return false
+  return true
+}
+
+function isTextBlock(block) {
+  return block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string'
+}
+
+function contentText(content) {
+  return (Array.isArray(content) ? content : [])
+    .filter(isTextBlock)
+    .map((block) => block.text)
+    .join('\n')
+}
+
+/**
+ * Structured reference shapes that may carry a video URL:
+ *   { source: 'video-link', ref: 'https://…', … }  (input-trigger reference)
+ *   { type: 'resource_link', uri: 'https://…' }     (ACP resource link)
+ */
+function structuredUrlCandidates(block) {
+  if (block === null || typeof block !== 'object') return []
+  const out = []
+  for (const key of ['ref', 'uri', 'url']) {
+    const value = block[key]
+    if (typeof value === 'string' && /^https?:\/\//iu.test(value)) out.push(value)
+  }
+  return out
+}
+
+/** Collect the distinct video URLs in a message's content (text + reference forms). */
+export function extractVideoUrls(content) {
+  const urls = new Set()
+  for (const block of (Array.isArray(content) ? content : [])) {
+    if (isTextBlock(block)) {
+      for (const match of block.text.matchAll(VIDEO_URL_PATTERN)) {
+        let raw = match[0]
+        while (VIDEO_URL_TRAILING.test(raw)) raw = raw.replace(VIDEO_URL_TRAILING, '')
+        if (raw !== '' && describeVideoUrl(raw) !== undefined) urls.add(raw)
+      }
+    }
+    for (const candidate of structuredUrlCandidates(block)) {
+      if (describeVideoUrl(candidate) !== undefined) urls.add(candidate)
+    }
+  }
+  return [...urls]
+}
+
+function isNewUserMessage(message) {
+  return message !== null && typeof message === 'object' && message.source?.kind === 'user'
+}
+
+/** Strip any URL from error text before it can reach the model (red line). */
+function sanitizeDownloadError(error) {
+  const raw = String(error?.message ?? error ?? '').replace(/\s+/gu, ' ').trim()
+  if (raw === '') return '未知错误'
+  const cleaned = raw.replace(/https?:\/\/\S+/giu, '【链接已隐藏】').trim()
+  return cleaned.slice(0, 240) || '未知错误'
+}
+
+/** Residual non-URL text of a message (video URLs removed), kept for the placeholder. */
+function residualText(content, urls) {
+  const urlSet = new Set(urls)
+  const parts = []
+  for (const block of (Array.isArray(content) ? content : [])) {
+    if (isTextBlock(block)) {
+      let text = block.text
+      for (const url of urlSet) text = text.split(url).join('')
+      parts.push(text)
+    }
+    // Structured reference blocks carry only the URL and are dropped here.
+  }
+  return parts.map((part) => part.trim()).filter(Boolean).join(' ').replace(/\s+/gu, ' ').trim()
+}
+
+function buildDownloadPlaceholder(message, urls, results) {
+  const lines = [
+    '已按用户要求直接下载视频（仅下载，未解析；默认画质 1080p、MP4 视频，保存到设置里的下载目录）：',
+  ]
+  for (const item of results) {
+    if (item.ok) {
+      const file = typeof item.result?.fileName === 'string' && item.result.fileName !== ''
+        ? item.result.fileName
+        : String(item.result?.path ?? '')
+      lines.push(`- ${file}（${downloadSizeText(item.result?.bytes)}）→ ${item.result?.directory ?? ''}`)
+    } else {
+      lines.push(`- 下载失败：${item.error}`)
+    }
+  }
+  lines.push(
+    '没有读取或解析视频/音频内容，没有抽帧、转写，也没有写入视频库或知识库。',
+    '请只向用户报告已保存的路径、文件名和大小；除非用户在对话里明确回复要求解析，否则不要调用 watch_video、video_notes、read、ffprobe 或其他工具访问下载文件的内容。',
+  )
+  const residual = residualText(message?.content, urls)
+  if (residual !== '') lines.push('', `用户原话（视频链接已移除）：${residual}`)
+  return lines.join('\n')
+}
+
+/**
+ * Pre-step core: process each real user message independently. A message that
+ * matches 「视频 URL + 明确下载意图」 has its URL(s) stripped, is downloaded, and
+ * is replaced by a result placeholder; every other message passes through
+ * unchanged (so a neighbouring "解析 B" is never destroyed). Kept separate from
+ * `apply` for direct unit tests.
+ */
+export async function runDownloadPreStep(decision, deps = {}) {
+  if (decision === null || typeof decision !== 'object') return decision
+  if (decision.kind !== 'enter') return decision
+  if (deps.signal?.aborted) return decision
+
+  const messages = Array.isArray(decision.messages) ? decision.messages : []
+  if (messages.length === 0) return decision
+
+  let changed = false
+  let settingsResolved = false
+  let settings = DEFAULT_SETTINGS
+  let cookies
+
+  const nextMessages = new Array(messages.length)
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]
+    if (!isNewUserMessage(message)) {
+      nextMessages[index] = message
+      continue
+    }
+    const urls = extractVideoUrls(message?.content)
+    if (urls.length === 0 || !detectDownloadIntent(contentText(message?.content))) {
+      nextMessages[index] = message
+      continue
+    }
+
+    // 命中「视频 URL + 明确下载意图」才解析 settings/cookies（延后到需要时）。
+    if (!settingsResolved) {
+      settingsResolved = true
+      settings = deps.getSettings?.() ?? DEFAULT_SETTINGS
+      cookies = await deps.getCookies?.()
+    }
+
+    const results = []
+    let cancelled = false
+    for (const url of urls) {
+      if (deps.signal?.aborted) {
+        cancelled = true
+        break
+      }
+      try {
+        const result = await deps.downloadVideoMedia({
+          url,
+          downloadDir: settings.downloadDir,
+          quality: '1080p',
+          audioOnly: false,
+          signal: deps.signal,
+          ffmpegPath: deps.ffmpegPath ?? 'ffmpeg',
+          cookies,
+        })
+        results.push({ url, ok: true, result })
+      } catch (error) {
+        if (deps.signal?.aborted) {
+          cancelled = true
+          break
+        }
+        results.push({ url, ok: false, error: sanitizeDownloadError(error) })
+      }
+    }
+    if (cancelled) {
+      nextMessages[index] = message
+      continue
+    }
+
+    nextMessages[index] = { ...message, content: [{ type: 'text', text: buildDownloadPlaceholder(message, urls, results) }] }
+    changed = true
+  }
+
+  if (!changed) return decision
+  return { ...decision, messages: nextMessages }
+}
+
 export function apply(ctx, config = {}) {
   const ffmpegPath = typeof config.ffmpegPath === 'string' && config.ffmpegPath.length > 0 ? config.ffmpegPath : 'ffmpeg'
+
+  // 消息进模型前：命中「视频 URL + 明确下载意图」才直接下载并剥除 URL；
+  // settings/cookies 延后到命中后才解析（非下载消息不再每次读配置）。
+  if (typeof ctx.on === 'function') {
+    try {
+      ctx.on('agent/pre-step', async ({ signal }, next) => {
+        const decision = await next()
+        return runDownloadPreStep(decision, {
+          signal,
+          downloadVideoMedia,
+          ffmpegPath,
+          getSettings: () => {
+            try {
+              return normalizeSettings(ctx.get('videoMode')?.getSettings?.() ?? DEFAULT_SETTINGS)
+            } catch {
+              return DEFAULT_SETTINGS
+            }
+          },
+          getCookies: async () => {
+            try {
+              return await ctx.get('videoMode')?.getCookieHeaders?.()
+            } catch {
+              return undefined
+            }
+          },
+        })
+      })
+    } catch (error) {
+      console.warn('[video-mode] could not install the download pre-step hook', error)
+    }
+  }
 
   function desktopToolsEnabled() {
     try {
