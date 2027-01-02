@@ -48,6 +48,7 @@
     "index.js",
     "anchor.js",
     "accounts.js",
+    "browser-cookie-read.js",
     "desktop.js",
     "douyin-login.js",
     "library-dir.js",
