@@ -450,6 +450,8 @@ function directFailureMessage(error) {
  *
  * options:
  * - proxy: undefined = auto-detect; '' = force direct; string = explicit proxy
+ * - redirect: optional fetch redirect mode; the SSR fallback passes 'manual' so
+ *   each hop is validated against instagram.com before it is requested
  * - fetchImpl / proxyRequest: injected transports for tests
  */
 export async function accountFetch(url, options = {}) {
@@ -458,15 +460,17 @@ export async function accountFetch(url, options = {}) {
     signal,
     timeoutMs = ACCOUNT_REQUEST_TIMEOUT_MS,
     proxy,
+    redirect,
     fetchImpl = globalThis.fetch,
     proxyRequest = proxyTunnelRequest,
   } = options
   const effectiveSignal = signal === undefined ? timeout(timeoutMs) : signal
-  const direct = () => fetchImpl(url, { headers, signal: effectiveSignal })
+  const redirectOption = redirect === undefined ? {} : { redirect }
+  const direct = () => fetchImpl(url, { headers, signal: effectiveSignal, ...redirectOption })
   const resolved = normalizeProxyOption(proxy)
   if (resolved !== undefined && resolved.kind === 'http') {
     try {
-      return await proxyRequest(url, resolved.url, { headers, signal: effectiveSignal, timeoutMs })
+      return await proxyRequest(url, resolved.url, { headers, signal: effectiveSignal, timeoutMs, ...redirectOption })
     } catch (proxyError) {
       try {
         return await direct()
@@ -744,6 +748,20 @@ function isInstagramHost(hostname) {
   return host === 'instagram.com' || host.endsWith('.instagram.com')
 }
 
+/**
+ * Only https://instagram.com and https://*.instagram.com are accepted for the
+ * web fallback. Parsing with URL rejects lookalike hosts such as
+ * instagram.com.evil.com, evilinstagram.com, and plain HTTP downgrades.
+ */
+function isAllowedInstagramUrl(value) {
+  try {
+    const parsed = new URL(String(value))
+    return parsed.protocol === 'https:' && isInstagramHost(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
 function isInstagramLoginUrl(url) {
   try {
     const pathname = new URL(url).pathname
@@ -899,35 +917,53 @@ function findInstagramAccountsInHtml(html) {
 /**
  * Pick the logged-in account from the rendered edit page. Prefer a candidate
  * whose id equals the ds_user_id cookie so unrelated suggested users embedded
- * in the same page are not mistaken for the viewer.
+ * in the same page are not mistaken for the viewer. When ds_user_id is known
+ * but no candidate matches it, only a single unambiguous username is accepted.
  */
 function pickInstagramWebAccount(html, pairs) {
-  const accounts = [...findInstagramAccountsInSsr(html), ...findInstagramAccountsInHtml(html)]
-  if (accounts.length === 0) return undefined
+  const byName = new Map()
+  for (const account of [...findInstagramAccountsInSsr(html), ...findInstagramAccountsInHtml(html)]) {
+    const existing = byName.get(account.name)
+    if (existing === undefined || (existing.uid === undefined && account.uid !== undefined)) {
+      byName.set(account.name, account)
+    }
+  }
+  const candidates = [...byName.values()]
+  if (candidates.length === 0) return undefined
   const cookieUid = normalizeInstagramUserId(pairs.get('ds_user_id'))
   if (cookieUid !== undefined) {
-    const matched = accounts.find((account) => account.uid === cookieUid)
+    const matched = candidates.find((account) => account.uid === cookieUid)
     if (matched !== undefined) return { name: matched.name, uid: matched.uid }
+    if (candidates.length > 1) return undefined
+    const only = candidates[0]
+    if (only.uid !== undefined && only.uid !== cookieUid) return undefined
+    return { name: only.name, uid: only.uid ?? cookieUid }
   }
-  const withId = accounts.find((account) => account.uid !== undefined)
-  const chosen = withId ?? accounts[0]
-  return { name: chosen.name, uid: chosen.uid ?? cookieUid ?? '' }
+  const withId = candidates.find((account) => account.uid !== undefined)
+  const chosen = withId ?? candidates[0]
+  return { name: chosen.name, uid: chosen.uid ?? '' }
 }
 
 /**
  * Fallback verification: load the logged-in web edit page with the same cookie
- * through accountFetch (same proxy/fetch transport as the API call), follow up
- * to 3 redirects, and read the SSR username. Returns the account or undefined
- * when the page has no logged-in username. Network/proxy failures propagate so
- * callers report them as unreachable instead of an expired login.
+ * through accountFetch (same proxy/fetch transport as the API call). Redirects
+ * are followed manually (`redirect: 'manual'`) at most 3 times and only to
+ * https://instagram.com or https://*.instagram.com; the final response URL is
+ * validated against the same rule before any HTML is parsed. Returns the
+ * account or undefined when the page has no logged-in username. Network/proxy
+ * failures propagate so callers report them as unreachable instead of an
+ * expired login.
  */
 async function fetchInstagramWebAccount(cookie, pairs, options) {
   const headers = buildInstagramWebHeaders(cookie, pairs.get('csrftoken'))
   const shared = requestOptions(options)
   let url = INSTAGRAM_WEB_EDIT_URL
   for (let redirects = 0; redirects <= INSTAGRAM_WEB_MAX_REDIRECTS; redirects += 1) {
-    const response = await accountFetch(url, { headers, ...shared })
+    const response = await accountFetch(url, { headers, ...shared, redirect: 'manual' })
     const status = response.status
+    const responseUrl = typeof response.url === 'string' && response.url !== '' ? response.url : undefined
+    // Never trust or parse a response whose effective URL left instagram.com.
+    if (responseUrl !== undefined && !isAllowedInstagramUrl(responseUrl)) return undefined
     if (status >= 300 && status < 400) {
       if (redirects >= INSTAGRAM_WEB_MAX_REDIRECTS) return undefined
       const location = response.headers.get('location')
@@ -938,14 +974,14 @@ async function fetchInstagramWebAccount(cookie, pairs, options) {
       } catch {
         return undefined
       }
-      if (next.protocol !== 'https:' && next.protocol !== 'http:') return undefined
-      // Never forward the user's cookie to a host outside instagram.com.
-      if (!isInstagramHost(next.hostname)) return undefined
+      // Never forward the user's cookie outside https://instagram.com.
+      if (!isAllowedInstagramUrl(next.href)) return undefined
       url = next.href
       continue
     }
     if (!response.ok) return undefined
-    const finalUrl = typeof response.url === 'string' && response.url !== '' ? response.url : url
+    const finalUrl = responseUrl ?? url
+    if (!isAllowedInstagramUrl(finalUrl)) return undefined
     if (isInstagramLoginUrl(finalUrl) || isInstagramLoginUrl(url)) return undefined
     const html = await response.text()
     return pickInstagramWebAccount(html, pairs)

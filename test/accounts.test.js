@@ -541,7 +541,9 @@ test('fetchInstagramAccount falls back to the www edit page SSR when the API ret
   assert.deepEqual(result, { ok: true, account: { uid: '75864335752', name: 'yuyu00427' } })
   assert.equal(calls.length, 2)
   assert.equal(calls[0].url, IG_API_URL)
+  assert.equal(calls[0].init.redirect, undefined)
   assert.equal(calls[1].url, IG_EDIT_URL)
+  assert.equal(calls[1].init.redirect, 'manual')
   assert.equal(calls[1].init.headers.cookie, cookie)
   assert.equal(calls[1].init.headers['x-requested-with'], undefined)
   assert.match(calls[1].init.headers.accept, /text\/html/u)
@@ -566,8 +568,10 @@ test('fetchInstagramAccount SSR fallback uses the same proxy transport and under
   })
   assert.deepEqual(result, { ok: true, account: { uid: '75864335752', name: 'yuyu00427' } })
   assert.equal(proxyCalls.length, 2)
+  assert.equal(proxyCalls[0].init.redirect, undefined)
   assert.equal(proxyCalls[1].url, IG_EDIT_URL)
   assert.equal(proxyCalls[1].proxyUrl, 'http://127.0.0.1:7890')
+  assert.equal(proxyCalls[1].init.redirect, 'manual')
   assert.equal(proxyCalls[1].init.headers.cookie, cookie)
 })
 
@@ -621,8 +625,8 @@ test('fetchInstagramAccount SSR fallback follows redirects up to three hops', as
   isolateProxyEnv(t)
   const cookie = 'sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=75864335752'
   const calls = []
-  const fetchImpl = async (url) => {
-    calls.push(String(url))
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
     if (String(url) === IG_API_URL) return jsonResponse({}, 403)
     if (String(url) === IG_EDIT_URL) {
       return new Response(null, { status: 302, headers: { location: 'https://www.instagram.com/accounts/edit/?locale=zh_CN' } })
@@ -637,26 +641,66 @@ test('fetchInstagramAccount SSR fallback follows redirects up to three hops', as
   const result = await fetchInstagramAccount(cookie, { fetchImpl })
   assert.deepEqual(result, { ok: true, account: { uid: '75864335752', name: 'yuyu00427' } })
   assert.equal(calls.length, 4)
-  assert.deepEqual(calls, [
+  assert.deepEqual(calls.map((call) => call.url), [
     IG_API_URL,
     IG_EDIT_URL,
     'https://www.instagram.com/accounts/edit/?locale=zh_CN',
     'https://www.instagram.com/accounts/edit/?next=1',
   ])
+  for (const call of calls.slice(1)) assert.equal(call.init.redirect, 'manual')
 })
 
-test('fetchInstagramAccount SSR fallback stops after three redirects and reports an expired login', async (t) => {
+test('fetchInstagramAccount SSR fallback accepts exactly three instagram.com redirects', async (t) => {
   isolateProxyEnv(t)
-  const cookie = 'sessionid=secret-session; csrftoken=secret-csrf; ds_user_id=42'
-  let fallbackCalls = 0
-  const fetchImpl = async (url) => {
+  const cookie = 'sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=75864335752'
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
     if (String(url) === IG_API_URL) return jsonResponse({ message: 'blocked' }, 403)
-    fallbackCalls += 1
-    return new Response(null, { status: 302, headers: { location: IG_EDIT_URL } })
+    if (String(url) === IG_EDIT_URL) {
+      return new Response(null, { status: 302, headers: { location: 'https://www.instagram.com/accounts/edit/?hop=1' } })
+    }
+    if (String(url) === 'https://www.instagram.com/accounts/edit/?hop=1') {
+      return new Response(null, { status: 302, headers: { location: 'https://www.instagram.com/accounts/edit/?hop=2' } })
+    }
+    if (String(url) === 'https://www.instagram.com/accounts/edit/?hop=2') {
+      return new Response(null, { status: 302, headers: { location: '/accounts/edit/?hop=3' } })
+    }
+    assert.equal(String(url), 'https://www.instagram.com/accounts/edit/?hop=3')
+    return htmlResponse('<html>"username":"yuyu00427","id":"75864335752"</html>')
+  }
+  const result = await fetchInstagramAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: true, account: { uid: '75864335752', name: 'yuyu00427' } })
+  assert.equal(calls.length, 5)
+  for (const call of calls.slice(1)) assert.equal(call.init.redirect, 'manual')
+})
+
+test('fetchInstagramAccount SSR fallback rejects more than three redirects', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'sessionid=secret-session; csrftoken=secret-csrf; ds_user_id=75864335752'
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
+    if (String(url) === IG_API_URL) return jsonResponse({ message: 'blocked' }, 403)
+    if (String(url) === IG_EDIT_URL) {
+      return new Response(null, { status: 302, headers: { location: 'https://www.instagram.com/accounts/edit/?hop=1' } })
+    }
+    if (String(url) === 'https://www.instagram.com/accounts/edit/?hop=1') {
+      return new Response(null, { status: 302, headers: { location: 'https://www.instagram.com/accounts/edit/?hop=2' } })
+    }
+    if (String(url) === 'https://www.instagram.com/accounts/edit/?hop=2') {
+      return new Response(null, { status: 302, headers: { location: '/accounts/edit/?hop=3' } })
+    }
+    if (String(url) === 'https://www.instagram.com/accounts/edit/?hop=3') {
+      return new Response(null, { status: 302, headers: { location: '/accounts/edit/?hop=4' } })
+    }
+    throw new Error(`unexpected fourth redirect target ${String(url)}`)
   }
   const result = await fetchInstagramAccount(cookie, { fetchImpl })
   assert.deepEqual(result, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
-  assert.equal(fallbackCalls, 4)
+  assert.equal(calls.length, 5)
+  assert.equal(calls.some((call) => call.url.includes('hop=4')), false)
+  for (const call of calls.slice(1)) assert.equal(call.init.redirect, 'manual')
   assert.equal(JSON.stringify(result).includes('secret-session'), false)
 })
 
@@ -672,6 +716,54 @@ test('fetchInstagramAccount SSR fallback never forwards cookies to a foreign red
   const result = await fetchInstagramAccount(cookie, { fetchImpl })
   assert.deepEqual(result, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
   assert.deepEqual(calls, [IG_API_URL, IG_EDIT_URL])
+})
+
+test('fetchInstagramAccount SSR fallback rejects http and lookalike-host redirects', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=75864335752'
+  const locations = [
+    'https://instagram.com.evil.com/accounts/edit/',
+    'https://evilinstagram.com/accounts/edit/',
+    'http://www.instagram.com/accounts/edit/',
+    'https://evil.com/accounts/edit/',
+  ]
+  for (const location of locations) {
+    const calls = []
+    const fetchImpl = async (url, init) => {
+      calls.push(String(url))
+      if (String(url) === IG_API_URL) return jsonResponse({}, 403)
+      assert.equal(init.redirect, 'manual')
+      if (String(url) === IG_EDIT_URL) {
+        return new Response(null, { status: 302, headers: { location } })
+      }
+      throw new Error(`unexpected request to ${String(url)}`)
+    }
+    const result = await fetchInstagramAccount(cookie, { fetchImpl })
+    assert.deepEqual(result, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
+    assert.deepEqual(calls, [IG_API_URL, IG_EDIT_URL])
+  }
+})
+
+test('fetchInstagramAccount SSR fallback rejects a final 200 response whose URL is outside instagram.com', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=75864335752'
+  const body = '<html>"username":"yuyu00427","id":"75864335752"</html>'
+  const fetchImplWithUrl = (finalUrl) => async (url, init) => {
+    if (String(url) === IG_API_URL) return jsonResponse({}, 403)
+    assert.equal(init.redirect, 'manual')
+    const response = htmlResponse(body)
+    Object.defineProperty(response, 'url', { value: finalUrl })
+    return response
+  }
+
+  const rejected = await fetchInstagramAccount(cookie, {
+    fetchImpl: fetchImplWithUrl('https://evil.example/accounts/edit/'),
+  })
+  assert.deepEqual(rejected, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
+  assert.equal(JSON.stringify(rejected).includes('yuyu00427'), false)
+
+  const accepted = await fetchInstagramAccount(cookie, { fetchImpl: fetchImplWithUrl(IG_EDIT_URL) })
+  assert.deepEqual(accepted, { ok: true, account: { uid: '75864335752', name: 'yuyu00427' } })
 })
 
 test('fetchInstagramAccount reports expired login when API 403 and the SSR fallback is a login page', async (t) => {
@@ -730,6 +822,26 @@ test('fetchInstagramAccount reports network unreachable when the SSR fallback ca
   assert.equal(apiCalls, 1)
   assert.doesNotMatch(result.message, /失效|登录/u)
   assert.equal(JSON.stringify(result).includes('secret-session'), false)
+})
+
+test('fetchInstagramAccount SSR fallback does not pick another user when ds_user_id matches none of several candidates', async (t) => {
+  isolateProxyEnv(t)
+  const cookie = 'sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=555'
+  const fetchImpl = async (url) => {
+    if (String(url) === IG_API_URL) return jsonResponse({}, 403)
+    return htmlResponse(
+      '<html><script>{"users":[{"username":"suggested_a","id":"111"},{"username":"suggested_b","id":"222"}]}</script></html>',
+    )
+  }
+  const result = await fetchInstagramAccount(cookie, { fetchImpl })
+  assert.deepEqual(result, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
+
+  const mismatchFetch = async (url) => {
+    if (String(url) === IG_API_URL) return jsonResponse({}, 403)
+    return htmlResponse('<html>"username":"someone_else","id":"999"</html>')
+  }
+  const mismatch = await fetchInstagramAccount(cookie, { fetchImpl: mismatchFetch })
+  assert.deepEqual(mismatch, { ok: false, message: 'Instagram 登录已失效，请重新登录' })
 })
 
 /* ---------------------------------------------- real tunnel (local sockets) */
