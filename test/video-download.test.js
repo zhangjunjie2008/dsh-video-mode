@@ -8,11 +8,20 @@
  * video in this post"). isImageOnlyYtDlpError must recognize that variant and
  * fall back to downloadSocialImages instead of surfacing a "no video" error.
  *
+ * Rework (reviewer regression): "No video formats found" is a GENERIC yt-dlp
+ * error also produced by login walls / region blocks / broken extractors on
+ * real videos. isImageOnlyYtDlpError(error, kind) therefore only accepts it
+ * when kind !== 'video'; a post already classified as video must fail
+ * honestly instead of silently downloading its cover image (ACCEPTANCE C2).
+ * Deterministic image-post errors ("Media #N is not a video", "There is no
+ * video in this post") still fall back for ANY kind.
+ *
  * Everything runs offline: yt-dlp stages are injected spies, and the image
  * stage uses the REAL downloadSocialImages with only the network (fetchImpl)
  * mocked, so the internal routing + image download chain is exercised for real.
- * Rollback check: removing "No video formats found" from isImageOnlyYtDlpError
- * must turn the fallback tests below red.
+ * Rollback checks: removing "No video formats found" from isImageOnlyYtDlpError
+ * must turn the unknown-kind fallback tests red; dropping the kind !== 'video'
+ * gate must turn the classified-video honest-failure tests red.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -206,6 +215,103 @@ test('"No video formats found" variants (case, trailing !, extra stderr text) al
       await assertJpegFile(result.files[0])
     })
   }
+})
+
+/* ------------------- rework: generic error is gated by the classified kind */
+
+test('classified video + generic "No video formats found!" from the pre-probe fails honestly, never downloads the cover image', async () => {
+  await withTempDir(async (dir) => {
+    const calls = freshCalls()
+    const deps = imageFallbackDeps(dir, calls, { classify: 'video' })
+    deps.downloadSocialImages = async (url, opts) => {
+      calls.images.push({ url, opts })
+      throw new Error('a classified video must never fall back to the cover image')
+    }
+    await assert.rejects(
+      downloadVideoMedia({ url: IG_IMAGE_URL, downloadDir: dir, deps }),
+      (error) => {
+        assert.ok(error.message.includes('No video formats found'), `original error must surface: ${error.message}`)
+        return true
+      },
+    )
+    assert.equal(calls.probe.length, 1)
+    assert.equal(calls.images.length, 0, 'no image fallback for a classified video')
+    assert.equal(calls.download.length, 0)
+  })
+})
+
+test('classified video + generic "No video formats found!" from the download stage fails honestly', async () => {
+  await withTempDir(async (dir) => {
+    const calls = freshCalls()
+    const deps = imageFallbackDeps(dir, calls, { classify: 'video' })
+    deps.ytDlpJson = async (url, opts) => {
+      calls.probe.push({ url, opts })
+      return {
+        formats: [{ url: 'https://scontent.cdninstagram.com/v.mp4', width: 1080, height: 1920, vcodec: 'vp09' }],
+        title: 'Login-walled reel',
+        uploader: 'someuser',
+      }
+    }
+    deps.downloadMediaWithYtDlp = async (url, opts) => {
+      calls.download.push({ url, opts })
+      throw new Error(NO_FORMATS_ERROR)
+    }
+    deps.downloadSocialImages = async (url, opts) => {
+      calls.images.push({ url, opts })
+      throw new Error('a classified video must never fall back to the cover image')
+    }
+    await assert.rejects(
+      downloadVideoMedia({ url: IG_IMAGE_URL, downloadDir: dir, deps }),
+      (error) => {
+        assert.ok(error.message.includes('No video formats found'), `original error must surface: ${error.message}`)
+        return true
+      },
+    )
+    assert.equal(calls.probe.length, 1)
+    assert.equal(calls.download.length, 1)
+    assert.equal(calls.images.length, 0, 'no image fallback for a classified video')
+  })
+})
+
+test('deterministic image-post errors still fall back to images even when classified video', async () => {
+  const deterministic = [
+    'ERROR: [Instagram] DJ7Gw5eTuWN: There is no video in this post',
+    'ERROR: [Twitter] 1914819121499226586: Media #1 is not a video',
+    'no video in this post',
+  ]
+  for (const probeError of deterministic) {
+    await withTempDir(async (dir) => {
+      const calls = freshCalls()
+      const result = await downloadVideoMedia({
+        url: IG_IMAGE_URL,
+        downloadDir: dir,
+        deps: imageFallbackDeps(dir, calls, { probeError, classify: 'video' }),
+      })
+      assert.equal(calls.images.length, 1, `deterministic image error must fall back for any kind: ${probeError}`)
+      assert.equal(calls.download.length, 0)
+      assert.equal(result.imageCount, 1)
+      await assertJpegFile(result.files[0])
+    })
+  }
+})
+
+test('deterministic image-post error from the download stage falls back even when classified video', async () => {
+  await withTempDir(async (dir) => {
+    const calls = freshCalls()
+    const deps = imageFallbackDeps(dir, calls, { classify: 'video' })
+    deps.ytDlpJson = async (url, opts) => {
+      calls.probe.push({ url, opts })
+      return { formats: [], title: 'Misclassified image post', uploader: 'someuser' }
+    }
+    deps.downloadMediaWithYtDlp = async (url, opts) => {
+      calls.download.push({ url, opts })
+      throw new Error('ERROR: [Instagram] DJ7Gw5eTuWN: There is no video in this post')
+    }
+    const result = await downloadVideoMedia({ url: IG_IMAGE_URL, downloadDir: dir, deps })
+    assert.equal(calls.images.length, 1)
+    assert.equal(result.imageCount, 1)
+    await assertJpegFile(result.files[0])
+  })
 })
 
 /* ------------------------------------- control: unrelated errors stay honest */
