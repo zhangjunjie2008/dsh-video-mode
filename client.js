@@ -30,14 +30,82 @@ window.__ModuleLoader__.load({
       ['douyinCookieSave', [['cookie', 'string']]],
       ['douyinTest', []],
       ['douyinLogout', []],
+      ['xLoginStart', []],
+      ['xLoginPoll', []],
+      ['xLoginCancel', []],
+      ['xTest', []],
+      ['xLogout', []],
+      ['igLoginStart', []],
+      ['igLoginPoll', []],
+      ['igLoginCancel', []],
+      ['igTest', []],
+      ['igLogout', []],
       ['diagnoseLink', [['url', 'string']]],
-  ['clearCache', [['scope', 'string']]],
-  ['exportNotes', []],
-  ['listDirectory', [['path', 'string']]],
-  ['openInFileManager', [['path', 'string']]],
-  ['desktopTest', []],
+      ['clearCache', [['scope', 'string']]],
+      ['exportNotes', []],
+      ['listDirectory', [['path', 'string']]],
+      ['openInFileManager', [['path', 'string']]],
+      ['desktopTest', []],
       ['setAsrProvider', [['providerId', 'string']]],
     ]
+    // X (Twitter) / Instagram share one browser-assisted login flow on the Host:
+    // start opens a dedicated login window, poll reports waiting, verifying or
+    // confirmed, cancel closes it, test verifies the stored login, logout removes it.
+    const SOCIAL_LOGIN_PLATFORMS = Object.freeze([
+      {
+        id: 'x',
+        titleKey: 'x',
+        descKey: 'xDesc',
+        hintKey: 'xLoginHint',
+        waitingKey: 'xLoginWaiting',
+        startMethod: 'xLoginStart',
+        pollMethod: 'xLoginPoll',
+        cancelMethod: 'xLoginCancel',
+        testMethod: 'xTest',
+        logoutMethod: 'xLogout',
+      },
+      {
+        id: 'instagram',
+        titleKey: 'instagram',
+        descKey: 'igDesc',
+        hintKey: 'igLoginHint',
+        waitingKey: 'igLoginWaiting',
+        startMethod: 'igLoginStart',
+        pollMethod: 'igLoginPoll',
+        cancelMethod: 'igLoginCancel',
+        testMethod: 'igTest',
+        logoutMethod: 'igLogout',
+      },
+    ])
+    const SOCIAL_LOGIN_POLL_MS = 2000
+    const EMPTY_SOCIAL_ACCOUNT = Object.freeze({
+      configured: false,
+      account: Object.freeze({ name: '', uid: '' }),
+      cookieFields: 0,
+      updatedAt: '',
+    })
+
+    function accountOf(value) {
+      if (value === null || typeof value !== 'object') return { name: '', uid: '' }
+      return { name: String(value.name ?? ''), uid: String(value.uid ?? '') }
+    }
+
+    /**
+     * Merge what the Host snapshot knows about an X / Instagram login with what
+     * this settings session learned from RPC results (confirmed poll, test,
+     * logout). Session results win because they are the most recent actions;
+     * the snapshot is refreshed right after each action anyway.
+     */
+    function socialAccountView(snapshotEntry, sessionEntry) {
+      const base = snapshotEntry !== null && typeof snapshotEntry === 'object' ? snapshotEntry : EMPTY_SOCIAL_ACCOUNT
+      const local = sessionEntry !== null && typeof sessionEntry === 'object' ? sessionEntry : null
+      return {
+        configured: (local?.configured ?? base.configured) === true,
+        account: accountOf(local?.account ?? base.account),
+        cookieFields: Number(local?.cookieFields ?? base.cookieFields) || 0,
+        updatedAt: String(local?.updatedAt ?? base.updatedAt ?? ''),
+      }
+    }
     const URL_CANDIDATE = /https?:\/\/[^\s<>"'`，。！？、；：）】》」』】]+/giu
     const URL_TRAILING = /[.,;:!?)\]}"']+$/u
     const DIRECT_VIDEO = /\.(?:mp4|m4v|webm|mov|mkv|avi|flv|m3u8)$/iu
@@ -980,7 +1048,7 @@ window.__ModuleLoader__.load({
       platformTagLocal: '本地视频 / 音频文件',
       platformTagDirect: '直链视频 / 音频',
       platformsNote: 'YouTube 由插件内置的 yt-dlp 解析，无需在这里登录；B 站 / 抖音登录可提高需要登录的字幕和受限内容的成功率。本地文件请粘贴绝对路径（支持 mp4 / mkv / mov / webm / mp3 / wav / m4a 等），探测和抽帧在本机完成，原文件不会被移动或上传。其它网页目前只读取标题与简介。',
-      platformsProxyNote: 'X 与 Instagram 仅支持匿名「视频 + 图片」下载（走 download_video 纯下载，不解析内容），需代理访问：请配置环境变量 DSH_VIDEO_MODE_PROXY=http://127.0.0.1:端口，或启用系统代理；无代理时会提示「网络不可达」。图片为原图无水印（X 为原画质原图；IG 轮播帖仅首图、最高 1080px）。',
+      platformsProxyNote: 'X 与 Instagram 仅支持「视频 + 图片」下载（走 download_video 纯下载，不解析内容），且需代理访问：请配置环境变量 DSH_VIDEO_MODE_PROXY=http://127.0.0.1:端口，或启用系统代理；无代理时会提示「网络不可达」，登录也解决不了代理问题。公开内容匿名即可下载；私密账号、年龄限制、登录墙等受限内容需先在下方「平台账号」登录 X / Instagram。图片为原图无水印（X 为原画质原图；IG 轮播帖仅首图、最高 1080px）。',
       refresh: '刷新',
       refreshing: '刷新中…',
       loading: '正在加载视频模式设置…',
@@ -992,13 +1060,31 @@ window.__ModuleLoader__.load({
       actionFailed: '操作失败',
       hostUnavailable: '视频模式设置接口未加载：请完整重启 DSH。',
       accountsTitle: '平台账号',
-      accountsDesc: '仅哔哩哔哩与抖音需要登录，YouTube 与本地文件无需登录。登录或导入 Cookie 后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
+      accountsDesc: '哔哩哔哩、抖音、X 与 Instagram 可在此登录，YouTube 与本地文件无需登录；X / Instagram 的公开内容无需登录，受限内容登录后才能下载。登录或导入 Cookie 后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
       bilibili: '哔哩哔哩',
       douyin: '抖音',
+      x: 'X (Twitter)',
+      instagram: 'Instagram',
       configured: '已配置',
       notConfigured: '未配置',
+      loggedIn: '已登录',
+      loggingIn: '登录中…',
       biliDesc: '扫码登录后可读取需要登录的字幕和部分受限内容。',
       douyinDesc: '推荐用抖音 App 扫码登录；也可手动导入 Cookie。不保证绕过验证码、私密作品或已删除内容。',
+      xDesc: '在独立浏览器窗口里登录 X 后，可下载私密账号、年龄限制、登录墙等需要登录的内容；公开内容无需登录，代理仍需自行配置。',
+      igDesc: '在独立浏览器窗口里登录 Instagram 后，可下载需要登录的内容；公开内容无需登录，代理仍需自行配置。',
+      socialLogin: '登录',
+      socialRelogin: '重新登录',
+      socialCancel: '取消登录',
+      socialLoginVerifying: '已检测到登录，正在确认账号…',
+      socialLoginSuccess: '登录成功',
+      socialLoginCancelled: '已取消登录',
+      socialLoggedOut: '已退出登录',
+      socialVerified: '登录态可用',
+      xLoginWaiting: '登录窗口已打开，请在窗口中登录 X（需要代理）…',
+      igLoginWaiting: '登录窗口已打开，请在窗口中登录 Instagram（需要代理）…',
+      xLoginHint: '会打开一个独立的浏览器窗口并显示 X 自己的登录页。登录完成后自动保存登录态并关闭临时窗口；若出现验证码或二次验证，请按提示完成。不会绕过验证码，也不会在这里显示 Cookie 明文。',
+      igLoginHint: '会打开一个独立的浏览器窗口并显示 Instagram 自己的登录页。登录完成后自动保存登录态并关闭临时窗口；若出现验证码或二次验证，请按提示完成。不会绕过验证码，也不会在这里显示 Cookie 明文。',
       qrLogin: '扫码登录',
       qrRelogin: '重新扫码',
       testConnection: '测试连接',
@@ -1238,7 +1324,7 @@ window.__ModuleLoader__.load({
       title: 'Video mode',
       subtitle: 'Defaults for video reading, accounts, cache, and desktop actions.',
       platformsTitle: 'Supported platforms',
-      platformsDesc: 'Paste a video link, BV id, Douyin share text, YouTube link, or an absolute path to a local video / audio file.',
+      platformsDesc: 'Paste a video link, BV id, Douyin share text, YouTube / X / Instagram link, or an absolute path to a local video / audio file.',
       platformTagBilibili: 'Bilibili',
       platformTagDouyin: 'Douyin · videos / image posts',
       platformTagYoutube: 'YouTube',
@@ -1247,7 +1333,7 @@ window.__ModuleLoader__.load({
       platformTagLocal: 'Local video / audio file',
       platformTagDirect: 'Direct video / audio',
       platformsNote: 'YouTube is resolved by the bundled yt-dlp and needs no sign-in here. Bilibili / Douyin sign-in improves success for login-required subtitles and restricted content. Local files need an absolute path (mp4 / mkv / mov / webm / mp3 / wav / m4a and more); probing and frame extraction stay on this machine and the original file is never moved or uploaded. Other web pages currently return only title and description.',
-      platformsProxyNote: 'X and Instagram support anonymous "video + image" downloads only (via the download_video pure-download path; content is not analysed) and need a proxy: set the environment variable DSH_VIDEO_MODE_PROXY=http://127.0.0.1:port or enable the system proxy. Without a proxy the download reports "network unreachable". Images are watermark-free originals (X: original quality; IG carousel: first image only, up to 1080px).',
+      platformsProxyNote: 'X and Instagram support "video + image" downloads only (via the download_video pure-download path; content is not analysed) and need a proxy: set the environment variable DSH_VIDEO_MODE_PROXY=http://127.0.0.1:port or enable the system proxy. Without a proxy the download reports "network unreachable", and signing in does not fix that. Public content downloads anonymously; restricted content (private accounts, age limits, login walls) needs an X / Instagram sign-in under "Platform accounts" below. Images are watermark-free originals (X: original quality; IG carousel: first image only, up to 1080px).',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
       loading: 'Loading video mode settings…',
@@ -1259,13 +1345,31 @@ window.__ModuleLoader__.load({
       actionFailed: 'Action failed',
       hostUnavailable: 'The video mode settings endpoint is not loaded. Fully restart DSH.',
       accountsTitle: 'Platform accounts',
-      accountsDesc: 'Only Bilibili and Douyin require sign-in; YouTube and local files do not. Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
+      accountsDesc: 'Sign in to Bilibili, Douyin, X, and Instagram here; YouTube and local files need no sign-in. Public X / Instagram content downloads without an account, restricted content only after signing in. Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
       bilibili: 'Bilibili',
       douyin: 'Douyin',
+      x: 'X (Twitter)',
+      instagram: 'Instagram',
       configured: 'Configured',
       notConfigured: 'Not configured',
+      loggedIn: 'Signed in',
+      loggingIn: 'Signing in…',
       biliDesc: 'Scan to sign in for subtitles and some restricted content that require an account.',
       douyinDesc: 'Recommended: scan with the Douyin app, or import a browser Cookie manually. This does not bypass captchas, private posts, or deleted posts.',
+      xDesc: 'Sign in to X in a separate browser window to download content that requires an account (private accounts, age limits, login walls). Public content needs no sign-in; the proxy is still up to you.',
+      igDesc: 'Sign in to Instagram in a separate browser window to download content that requires an account. Public content needs no sign-in; the proxy is still up to you.',
+      socialLogin: 'Sign in',
+      socialRelogin: 'Sign in again',
+      socialCancel: 'Cancel sign-in',
+      socialLoginVerifying: 'Sign-in detected. Verifying your account…',
+      socialLoginSuccess: 'signed in successfully',
+      socialLoginCancelled: 'Sign-in cancelled',
+      socialLoggedOut: 'Signed out',
+      socialVerified: 'Login is usable',
+      xLoginWaiting: 'The login window is open. Sign in to X there (proxy required)…',
+      igLoginWaiting: 'The login window is open. Sign in to Instagram there (proxy required)…',
+      xLoginHint: 'A separate browser window opens with X’s own login page. After sign-in, the login is saved automatically and the temporary window closes. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
+      igLoginHint: 'A separate browser window opens with Instagram’s own login page. After sign-in, the login is saved automatically and the temporary window closes. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
       qrLogin: 'Sign in with QR',
       qrRelogin: 'Scan again',
       testConnection: 'Test connection',
@@ -1569,6 +1673,11 @@ window.__ModuleLoader__.load({
       const [exportResult, setExportResult] = useState('')
       const [libraryDirDraft, setLibraryDirDraft] = useState('')
       const [downloadDirDraft, setDownloadDirDraft] = useState('')
+      // X / Instagram: active browser-assisted login per platform
+      // ({ status: 'waiting' | 'verifying', browser, message }) and what this
+      // session learned about the stored login from RPC results.
+      const [socialLogin, setSocialLogin] = useState({})
+      const [socialAccounts, setSocialAccounts] = useState({})
 
       const aliveRef = useRef(true)
       const noticeTimerRef = useRef(undefined)
@@ -1576,6 +1685,10 @@ window.__ModuleLoader__.load({
       const pollTimerRef = useRef(undefined)
       const douyinPollSessionRef = useRef(0)
       const douyinPollTimerRef = useRef(undefined)
+      const socialPollRef = useRef({
+        x: { session: 0, timer: undefined },
+        instagram: { session: 0, timer: undefined },
+      })
       const libraryDirDirtyRef = useRef(false)
       const downloadDirDirtyRef = useRef(false)
 
@@ -1614,6 +1727,10 @@ window.__ModuleLoader__.load({
           if (douyinPollTimerRef.current !== undefined) {
             clearTimeout(douyinPollTimerRef.current)
             douyinPollTimerRef.current = undefined
+          }
+          for (const platform of SOCIAL_LOGIN_PLATFORMS) {
+            stopSocialPolling(platform.id)
+            void api[platform.cancelMethod]().catch(() => {})
           }
           if (noticeTimerRef.current !== undefined) {
             clearTimeout(noticeTimerRef.current)
@@ -1799,6 +1916,212 @@ window.__ModuleLoader__.load({
             setDouyinQr(null)
             setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
           }
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      // ---- X (Twitter) / Instagram browser-assisted login ------------------
+      // Host contract (per platform): start -> { ok, status: 'waiting', browser };
+      // poll -> { ok: true, status: 'waiting' | 'verifying' | 'confirmed', message?,
+      //            account?, cookieFields?, verified? } or { ok: false, status, message };
+      // cancel -> { ok, status: 'cancelled' }; test -> { ok, account, message };
+      // logout -> { ok, message }.
+
+      function stopSocialPolling(platform) {
+        const slot = socialPollRef.current[platform]
+        if (slot === undefined) return
+        slot.session += 1
+        if (slot.timer !== undefined) {
+          clearTimeout(slot.timer)
+          slot.timer = undefined
+        }
+      }
+
+      function scheduleSocialPoll(target, session) {
+        const slot = socialPollRef.current[target.id]
+        if (!aliveRef.current || slot === undefined || session !== slot.session) return
+        slot.timer = setTimeout(() => {
+          slot.timer = undefined
+          void pollSocialLogin(target, session)
+        }, SOCIAL_LOGIN_POLL_MS)
+      }
+
+      function clearSocialLogin(platform) {
+        setSocialLogin((previous) => ({ ...previous, [platform]: undefined }))
+      }
+
+      function rememberSocialAccount(platform, account, cookieFields) {
+        setSocialAccounts((previous) => ({
+          ...previous,
+          [platform]: {
+            configured: true,
+            account: accountOf(account),
+            cookieFields: Number(cookieFields) || 0,
+            updatedAt: new Date().toISOString(),
+          },
+        }))
+      }
+
+      function forgetSocialAccount(platform) {
+        setSocialAccounts((previous) => ({ ...previous, [platform]: { ...EMPTY_SOCIAL_ACCOUNT } }))
+      }
+
+      async function pollSocialLogin(target, session) {
+        const platform = target.id
+        const slot = socialPollRef.current[platform]
+        if (!aliveRef.current || slot === undefined || session !== slot.session) return
+        let result
+        try {
+          result = await api[target.pollMethod]()
+        } catch (problem) {
+          if (!aliveRef.current || session !== slot.session) return
+          stopSocialPolling(platform)
+          clearSocialLogin(platform)
+          setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+          return
+        }
+        if (!aliveRef.current || session !== slot.session) return
+        if (result && result.ok === true && (result.status === 'waiting' || result.status === 'verifying')) {
+          setSocialLogin((previous) => {
+            const current = previous[platform]
+            if (current === undefined || current === null) return previous
+            return {
+              ...previous,
+              [platform]: {
+                ...current,
+                status: result.status,
+                browser: typeof result.browser === 'string' && result.browser !== '' ? result.browser : current.browser,
+                message: result.status === 'verifying'
+                  ? (typeof result.message === 'string' && result.message !== '' ? result.message : t('socialLoginVerifying'))
+                  : current.message,
+              },
+            }
+          })
+          scheduleSocialPoll(target, session)
+          return
+        }
+        if (result && result.ok === true && result.status === 'confirmed') {
+          stopSocialPolling(platform)
+          clearSocialLogin(platform)
+          rememberSocialAccount(platform, result.account, result.cookieFields)
+          if (result.verified === false) {
+            setWarning(result.message ?? t('actionFailed'))
+          } else {
+            setWarning('')
+            flash(result.message ?? `${t(target.titleKey)} ${t('socialLoginSuccess')}`)
+          }
+          await load(false)
+          return
+        }
+        stopSocialPolling(platform)
+        clearSocialLogin(platform)
+        if (result && result.status === 'cancelled') {
+          flash(t('socialLoginCancelled'))
+        } else {
+          setError(result?.message ?? t('actionFailed'))
+        }
+      }
+
+      async function startSocialLogin(target) {
+        const platform = target.id
+        if (busy !== '') return
+        stopSocialPolling(platform)
+        clearSocialLogin(platform)
+        setError('')
+        setWarning('')
+        setBusy(`${platform}-login-start`)
+        try {
+          const result = await api[target.startMethod]()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          const session = socialPollRef.current[platform].session
+          setSocialLogin((previous) => ({
+            ...previous,
+            [platform]: {
+              status: 'waiting',
+              browser: typeof result.browser === 'string' ? result.browser : '',
+              message: t(target.waitingKey),
+            },
+          }))
+          scheduleSocialPoll(target, session)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function cancelSocialLogin(target) {
+        const platform = target.id
+        if (busy !== '') return
+        stopSocialPolling(platform)
+        setError('')
+        setWarning('')
+        setBusy(`${platform}-login-cancel`)
+        try {
+          const result = await api[target.cancelMethod]()
+          if (!aliveRef.current) return
+          clearSocialLogin(platform)
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          flash(t('socialLoginCancelled'))
+        } catch (problem) {
+          if (aliveRef.current) {
+            clearSocialLogin(platform)
+            setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+          }
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function testSocialLogin(target) {
+        if (busy !== '') return
+        setError('')
+        setWarning('')
+        setBusy(`${target.id}-test`)
+        try {
+          const result = await api[target.testMethod]()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          if (result.account !== undefined && result.account !== null) rememberSocialAccount(target.id, result.account)
+          flash(result.message ?? t('socialVerified'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
+      async function logoutSocialLogin(target) {
+        if (busy !== '') return
+        stopSocialPolling(target.id)
+        clearSocialLogin(target.id)
+        setError('')
+        setWarning('')
+        setBusy(`${target.id}-logout`)
+        try {
+          const result = await api[target.logoutMethod]()
+          if (!aliveRef.current) return
+          if (!result || result.ok === false) {
+            setError(result?.message ?? t('actionFailed'))
+            return
+          }
+          forgetSocialAccount(target.id)
+          flash(result.message ?? t('socialLoggedOut'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
         } finally {
           if (aliveRef.current) setBusy('')
         }
@@ -2391,6 +2714,82 @@ window.__ModuleLoader__.load({
                   : null)))
       }
 
+      /**
+       * X / Instagram account card. Mirrors the Bilibili / Douyin cards: title,
+       * status badge (not signed in / signing in / signed in), description,
+       * account meta rows when a login is stored, a primary sign-in button that
+       * opens the Host login window (switching to a status + cancel block while
+       * the login is in progress), and test / sign-out actions once signed in.
+       */
+      function renderSocialLoginCard(target) {
+        const platform = target.id
+        const account = socialAccountView(snapshot.accounts?.[platform], socialAccounts[platform])
+        const login = socialLogin[platform] ?? null
+        const loginActive = login !== null
+        return h('div', { className: 'dsh-vm-account' },
+          h('div', { className: 'dsh-vm-account-head' },
+            h('h4', { className: 'dsh-vm-account-title' }, t(target.titleKey)),
+            h(SettingsBadge, { tone: loginActive ? 'warn' : account.configured ? 'ok' : undefined },
+              loginActive ? t('loggingIn') : account.configured ? t('loggedIn') : t('notLoggedIn'))),
+          h('p', { className: 'dsh-vm-account-desc' }, t(target.descKey)),
+          account.configured
+            ? h('div', { className: 'dsh-vm-account-meta' },
+              account.account.name !== '' ? h(SettingsMetaRow, { label: t('accountLabel'), value: account.account.name }) : null,
+              account.account.uid !== '' ? h(SettingsMetaRow, { label: t('uidLabel'), value: account.account.uid }) : null,
+              account.cookieFields > 0 ? h(SettingsMetaRow, { label: t('cookieFields'), value: String(account.cookieFields) }) : null,
+              account.updatedAt !== ''
+                ? h(SettingsMetaRow, { label: t('updatedAtLabel'), value: formatDateTime(account.updatedAt) })
+                : null)
+            : null,
+          loginActive
+            ? h('div', { className: 'dsh-vm-account-body' },
+              h('div', { className: 'dsh-vm-qr dsh-vm-browser-qr' },
+                h('p', {
+                  className: 'dsh-vm-qr-text',
+                  role: 'status',
+                }, login.message),
+                h(SettingsButton, {
+                  variant: 'secondary',
+                  small: true,
+                  busy: busy === `${platform}-login-cancel`,
+                  disabled: busy !== '',
+                  onClick: () => void cancelSocialLogin(target),
+                }, t('socialCancel'))),
+              h('p', { className: 'dsh-vm-hint' }, t(target.hintKey)))
+            : h(React.Fragment, null,
+              h('div', { className: 'dsh-vm-account-actions' },
+                h(SettingsButton, {
+                  variant: 'primary',
+                  busy: busy === `${platform}-login-start`,
+                  disabled: busy !== '',
+                  onClick: () => void startSocialLogin(target),
+                }, account.configured ? t('socialRelogin') : t('socialLogin'))),
+              h('div', { className: 'dsh-vm-account-body' },
+                h('p', { className: 'dsh-vm-hint' }, t(target.hintKey)))),
+          account.configured
+            ? h('div', { className: 'dsh-vm-account-actions dsh-vm-account-actions-bottom' },
+              h(SettingsButton, {
+                busy: busy === `${platform}-test`,
+                disabled: busy !== '',
+                onClick: () => void testSocialLogin(target),
+              }, t('testConnection')),
+              h(SettingsButton, {
+                variant: 'ghost',
+                busy: busy === `${platform}-logout`,
+                disabled: busy !== '',
+                onClick: () => void logoutSocialLogin(target),
+              }, t('logout')))
+            : null)
+      }
+
+      function renderXCard() {
+        return renderSocialLoginCard(SOCIAL_LOGIN_PLATFORMS[0])
+      }
+
+      function renderInstagramCard() {
+        return renderSocialLoginCard(SOCIAL_LOGIN_PLATFORMS[1])
+      }
+
       function renderViewing() {
         const settings = snapshot.settings
         const speech = snapshot.speech
@@ -2866,7 +3265,9 @@ window.__ModuleLoader__.load({
           h(SettingsSectionHead, { title: t('accountsTitle'), description: t('accountsDesc') }),
           h('div', { className: 'dsh-vm-accounts' },
             renderBilibiliCard(),
-            renderDouyinCard())),
+            renderDouyinCard(),
+            renderXCard(),
+            renderInstagramCard())),
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('viewingTitle'), description: t('viewingDesc') }),
           renderViewing()),
@@ -3161,6 +3562,8 @@ window.__ModuleLoader__.load({
         insertVideoLink,
         uiLocales: VIDEO_MODE_UI_LOCALES,
         remoteDescriptors: buildRemoteDescriptors,
+        SOCIAL_LOGIN_PLATFORMS,
+        socialAccountView,
         pickHostDirectory,
       },
     }
