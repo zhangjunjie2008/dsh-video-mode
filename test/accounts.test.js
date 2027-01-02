@@ -1,6 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fetchInstagramAccount, fetchXAccount, validateInstagramCookie, validateXCookie } from '../accounts.js'
+import http from 'node:http'
+import net from 'node:net'
+import {
+  ACCOUNT_NETWORK_UNREACHABLE_MESSAGE,
+  accountFetch,
+  fetchInstagramAccount as fetchInstagramAccountRaw,
+  fetchXAccount as fetchXAccountRaw,
+  proxyTunnelRequest,
+  resolveAccountProxy,
+  validateInstagramCookie,
+  validateXCookie,
+} from '../accounts.js'
+
+// Existing tests exercise the direct-connection path explicitly so they stay
+// deterministic regardless of any proxy configured on the test machine.
+const fetchXAccount = (cookie, options = {}) => fetchXAccountRaw(cookie, { proxy: '', ...options })
+const fetchInstagramAccount = (cookie, options = {}) => fetchInstagramAccountRaw(cookie, { proxy: '', ...options })
+
+const PROXY_ENV_NAMES = [
+  'DSH_VIDEO_MODE_PROXY',
+  'HTTPS_PROXY',
+  'https_proxy',
+  'HTTP_PROXY',
+  'http_proxy',
+  'ALL_PROXY',
+  'all_proxy',
+]
+
+/** Save, clear and restore every proxy environment variable for one test. */
+function isolateProxyEnv(t) {
+  const saved = {}
+  for (const name of PROXY_ENV_NAMES) {
+    saved[name] = process.env[name]
+    delete process.env[name]
+  }
+  t.after(() => {
+    for (const name of PROXY_ENV_NAMES) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+  })
+}
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -137,7 +178,7 @@ test('fetchXAccount rejects invalid or expired cookies without echoing cookie va
     throw new Error('network down')
   })
   result = await fetchXAccount(cookie)
-  assert.deepEqual(result, { ok: false, message: 'network down' })
+  assert.deepEqual(result, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
   assert.equal(calls.length, 1)
   messages.push(result.message)
 
@@ -238,7 +279,7 @@ test('fetchInstagramAccount reports expired sessions and errors without echoing 
     throw new Error('network down')
   })
   result = await fetchInstagramAccount(cookie)
-  assert.deepEqual(result, { ok: false, message: 'network down' })
+  assert.deepEqual(result, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
   messages.push(result.message)
 
   for (const message of messages) {
@@ -251,4 +292,279 @@ test('fetchInstagramAccount reports expired sessions and errors without echoing 
   assert.equal((await fetchInstagramAccount(undefined)).ok, false)
   assert.match((await fetchInstagramAccount('csrftoken=c; ds_user_id=42')).message, /sessionid/u)
   assert.equal(calls.length, 0)
+})
+
+/* --------------------------------------------------- proxy-aware account fetch */
+
+function proxyRecorder() {
+  const calls = []
+  const recorder = {
+    calls,
+    handler: () => jsonResponse({}),
+    async request(url, proxyUrl, init) {
+      calls.push({ url: String(url), proxyUrl, init })
+      return recorder.handler(String(url), init)
+    },
+    respond(responder) {
+      calls.length = 0
+      recorder.handler = responder
+      return calls
+    },
+  }
+  return recorder
+}
+
+test('fetchXAccount verifies through an HTTP proxy CONNECT tunnel when a proxy is configured', async (t) => {
+  isolateProxyEnv(t)
+  const netMock = createFetchMock(t)
+  const directCalls = netMock.respond(() => {
+    throw new Error('direct fetch must not be used when the proxy tunnel works')
+  })
+  const proxy = proxyRecorder()
+  const proxyCalls = proxy.respond(() => jsonResponse({ id_str: '12', screen_name: 'jack', name: 'Jack' }))
+
+  const cookie = 'auth_token=fake-x-token; ct0=fake-ct0'
+  const result = await fetchXAccountRaw(cookie, {
+    proxy: 'http://user:pass@127.0.0.1:7890',
+    proxyRequest: proxy.request,
+  })
+
+  assert.deepEqual(result, { ok: true, account: { uid: '12', name: 'Jack' } })
+  assert.equal(proxyCalls.length, 1)
+  assert.match(proxyCalls[0].url, /^https:\/\/api\.x\.com\/1\.1\/account\/verify_credentials\.json/u)
+  assert.equal(proxyCalls[0].proxyUrl, 'http://user:pass@127.0.0.1:7890')
+  assert.equal(proxyCalls[0].init.headers.cookie, cookie)
+  assert.equal(proxyCalls[0].init.headers['x-csrf-token'], 'fake-ct0')
+  assert.ok(proxyCalls[0].init.signal instanceof AbortSignal)
+  assert.equal(directCalls.length, 0)
+})
+
+test('fetchInstagramAccount verifies through an HTTP proxy CONNECT tunnel when a proxy is configured', async (t) => {
+  isolateProxyEnv(t)
+  const netMock = createFetchMock(t)
+  const directCalls = netMock.respond(() => {
+    throw new Error('direct fetch must not be used when the proxy tunnel works')
+  })
+  const proxy = proxyRecorder()
+  const proxyCalls = proxy.respond(() =>
+    jsonResponse({ status: 'ok', user: { pk: 4321, username: 'insta_user', full_name: 'Insta User' } }),
+  )
+
+  const cookie = 'sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=42'
+  const result = await fetchInstagramAccountRaw(cookie, {
+    proxy: 'http://127.0.0.1:7890',
+    proxyRequest: proxy.request,
+  })
+
+  assert.deepEqual(result, { ok: true, account: { uid: '4321', name: 'insta_user' } })
+  assert.equal(proxyCalls.length, 1)
+  assert.equal(proxyCalls[0].url, 'https://i.instagram.com/api/v1/accounts/current_user/?edit=true')
+  assert.equal(proxyCalls[0].proxyUrl, 'http://127.0.0.1:7890')
+  assert.equal(proxyCalls[0].init.headers.cookie, cookie)
+  assert.equal(proxyCalls[0].init.headers['x-csrftoken'], 'fake-csrf')
+  assert.equal(directCalls.length, 0)
+})
+
+test('X/IG account verification auto-detects DSH_VIDEO_MODE_PROXY when no proxy option is given', async (t) => {
+  isolateProxyEnv(t)
+  process.env.DSH_VIDEO_MODE_PROXY = 'http://127.0.0.1:7890'
+  assert.deepEqual(resolveAccountProxy(), { kind: 'http', url: 'http://127.0.0.1:7890' })
+
+  const netMock = createFetchMock(t)
+  const directCalls = netMock.respond(() => {
+    throw new Error('direct fetch must not be used when the proxy tunnel works')
+  })
+  const proxy = proxyRecorder()
+  const proxyCalls = proxy.respond((url) => {
+    if (url.includes('api.x.com')) return jsonResponse({ id_str: '77', screen_name: 'envproxied', name: 'Env Proxied' })
+    return jsonResponse({ status: 'ok', user: { pk: 88, username: 'env_ig', full_name: 'Env IG' } })
+  })
+
+  const x = await fetchXAccountRaw('auth_token=fake-x-token; ct0=fake-ct0', { proxyRequest: proxy.request })
+  assert.deepEqual(x, { ok: true, account: { uid: '77', name: 'Env Proxied' } })
+  const ig = await fetchInstagramAccountRaw('sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=42', {
+    proxyRequest: proxy.request,
+  })
+  assert.deepEqual(ig, { ok: true, account: { uid: '88', name: 'env_ig' } })
+
+  assert.equal(proxyCalls.length, 2)
+  assert.equal(proxyCalls[0].proxyUrl, 'http://127.0.0.1:7890')
+  assert.equal(proxyCalls[1].proxyUrl, 'http://127.0.0.1:7890')
+  assert.equal(directCalls.length, 0)
+})
+
+test('X/IG account verification reports network unreachable instead of expired login when no proxy times out', async (t) => {
+  isolateProxyEnv(t)
+  const netMock = createFetchMock(t)
+  const calls = netMock.respond(() => {
+    const error = new Error('The operation was aborted due to timeout')
+    error.name = 'TimeoutError'
+    throw error
+  })
+
+  const x = await fetchXAccountRaw('auth_token=fake-x-token; ct0=fake-ct0', { proxy: '' })
+  assert.deepEqual(x, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
+  assert.match(x.message, /网络不可达/u)
+  assert.match(x.message, /代理/u)
+  assert.doesNotMatch(x.message, /失效|登录/u)
+
+  const ig = await fetchInstagramAccountRaw('sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=42', { proxy: '' })
+  assert.deepEqual(ig, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
+  assert.match(ig.message, /网络不可达/u)
+  assert.doesNotMatch(ig.message, /失效|登录/u)
+  assert.equal(calls.length, 2)
+})
+
+test('X/IG account verification reports connection refused without a proxy as network unreachable', async (t) => {
+  isolateProxyEnv(t)
+  const netMock = createFetchMock(t)
+  netMock.respond(() => {
+    throw Object.assign(new Error('connect ECONNREFUSED 104.18.0.1:443'), { code: 'ECONNREFUSED' })
+  })
+
+  const x = await fetchXAccountRaw('auth_token=fake-x-token; ct0=fake-ct0', { proxy: '' })
+  assert.deepEqual(x, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
+  assert.doesNotMatch(x.message, /失效|登录/u)
+
+  const ig = await fetchInstagramAccountRaw('sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=42', { proxy: '' })
+  assert.deepEqual(ig, { ok: false, message: ACCOUNT_NETWORK_UNREACHABLE_MESSAGE })
+  assert.doesNotMatch(ig.message, /失效|登录/u)
+})
+
+test('X/IG account verification falls back to direct when a SOCKS proxy cannot be tunneled and says so', async (t) => {
+  isolateProxyEnv(t)
+  const netMock = createFetchMock(t)
+  const directCalls = netMock.respond(() => {
+    throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+  })
+  let proxyCalled = false
+  const proxyRequest = async () => {
+    proxyCalled = true
+    return jsonResponse({})
+  }
+
+  const x = await fetchXAccountRaw('auth_token=fake-x-token; ct0=fake-ct0', {
+    proxy: 'socks5://user:secretpass@127.0.0.1:1080',
+    proxyRequest,
+  })
+  assert.equal(proxyCalled, false)
+  assert.equal(directCalls.length, 1)
+  assert.equal(x.ok, false)
+  assert.match(x.message, /SOCKS/u)
+  assert.match(x.message, /网络不可达/u)
+  assert.doesNotMatch(x.message, /失效|登录/u)
+  assert.equal(x.message.includes('secretpass'), false)
+
+  const ig = await fetchInstagramAccountRaw('sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=42', {
+    proxy: 'socks5://127.0.0.1:1080',
+    proxyRequest,
+  })
+  assert.equal(proxyCalled, false)
+  assert.equal(directCalls.length, 2)
+  assert.equal(ig.ok, false)
+  assert.match(ig.message, /SOCKS/u)
+  assert.match(ig.message, /网络不可达/u)
+  assert.doesNotMatch(ig.message, /失效|登录/u)
+})
+
+test('X/IG account verification falls back to direct when the proxy tunnel fails and reports both failures', async (t) => {
+  isolateProxyEnv(t)
+  const netMock = createFetchMock(t)
+  const proxyRequest = async () => {
+    throw new Error('代理 CONNECT 返回 HTTP 407')
+  }
+
+  // Tunnel failure but direct works: use the direct result.
+  const directCalls = netMock.respond(() => jsonResponse({ id_str: '5', screen_name: 'fallback', name: 'Fallback' }))
+  const ok = await fetchXAccountRaw('auth_token=fake-x-token; ct0=fake-ct0', {
+    proxy: 'http://127.0.0.1:7890',
+    proxyRequest,
+  })
+  assert.deepEqual(ok, { ok: true, account: { uid: '5', name: 'Fallback' } })
+  assert.equal(directCalls.length, 1)
+
+  // Tunnel failure and direct failure: report both honestly.
+  netMock.respond(() => {
+    throw Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' })
+  })
+  const failed = await fetchInstagramAccountRaw('sessionid=fake-session; csrftoken=fake-csrf; ds_user_id=42', {
+    proxy: 'http://127.0.0.1:7890',
+    proxyRequest,
+  })
+  assert.equal(failed.ok, false)
+  assert.match(failed.message, /代理连接失败/u)
+  assert.match(failed.message, /代理 CONNECT 返回 HTTP 407/u)
+  assert.match(failed.message, /网络不可达/u)
+  assert.doesNotMatch(failed.message, /失效|登录/u)
+})
+
+test('accountFetch returns a usable Response from an injected proxy transport', async (t) => {
+  isolateProxyEnv(t)
+  const response = await accountFetch('https://api.x.com/test', {
+    proxy: '127.0.0.1:7890',
+    headers: { cookie: 'auth_token=x' },
+    proxyRequest: async () => jsonResponse({ id_str: '1', screen_name: 'ok', name: 'OK' }),
+  })
+  assert.equal(response.ok, true)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { id_str: '1', screen_name: 'ok', name: 'OK' })
+})
+
+/* ---------------------------------------------- real tunnel (local sockets) */
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port))
+  })
+}
+
+test('proxyTunnelRequest establishes a real CONNECT tunnel (with proxy auth) to a local HTTP target', async (t) => {
+  const target = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, path: request.url, cookie: request.headers.cookie }))
+  })
+  const targetPort = await listen(target)
+  t.after(() => target.close())
+
+  const seenAuth = []
+  const proxy = http.createServer()
+  proxy.on('connect', (request, clientSocket, head) => {
+    seenAuth.push(request.headers['proxy-authorization'])
+    const [host, port] = String(request.url).split(':')
+    const upstream = net.connect(Number(port), host, () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      if (head !== undefined && head.length > 0) upstream.write(head)
+      upstream.pipe(clientSocket)
+      clientSocket.pipe(upstream)
+    })
+    upstream.on('error', () => clientSocket.destroy())
+    clientSocket.on('error', () => upstream.destroy())
+  })
+  const proxyPort = await listen(proxy)
+  t.after(() => proxy.close())
+
+  const response = await proxyTunnelRequest(
+    `http://127.0.0.1:${targetPort}/verify?x=1`,
+    `http://alice:s3cret@127.0.0.1:${proxyPort}`,
+    { headers: { cookie: 'auth_token=abc' }, timeoutMs: 3000 },
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { ok: true, path: '/verify?x=1', cookie: 'auth_token=abc' })
+  assert.equal(seenAuth.length, 1)
+  assert.equal(seenAuth[0], `Basic ${Buffer.from('alice:s3cret').toString('base64')}`)
+})
+
+test('proxyTunnelRequest rejects honestly when the proxy denies CONNECT', async (t) => {
+  const denyingProxy = http.createServer()
+  denyingProxy.on('connect', (_request, socket) => {
+    socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')
+  })
+  const proxyPort = await listen(denyingProxy)
+  t.after(() => denyingProxy.close())
+
+  await assert.rejects(
+    () => proxyTunnelRequest(`http://127.0.0.1:1/verify`, `http://127.0.0.1:${proxyPort}`, { timeoutMs: 3000 }),
+    /代理 CONNECT 返回 HTTP 407/u,
+  )
 })
