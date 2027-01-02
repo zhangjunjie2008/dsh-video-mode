@@ -61,6 +61,22 @@ const INSTAGRAM_HEADERS = {
   'x-requested-with': 'XMLHttpRequest',
 }
 const INSTAGRAM_CURRENT_USER_URL = 'https://i.instagram.com/api/v1/accounts/current_user/?edit=true'
+const INSTAGRAM_EXPIRED_MESSAGE = 'Instagram 登录已失效，请重新登录'
+
+/**
+ * Browser page headers for the web SSR fallback. The document request must not
+ * carry XHR-only headers (x-requested-with / x-asbd-id); it only needs the
+ * user's own cookie plus regular navigation headers.
+ */
+const INSTAGRAM_WEB_HEADERS = {
+  'user-agent': BROWSER_UA,
+  referer: 'https://www.instagram.com/',
+  accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  'upgrade-insecure-requests': '1',
+}
+const INSTAGRAM_WEB_EDIT_URL = 'https://www.instagram.com/accounts/edit/'
+const INSTAGRAM_WEB_MAX_REDIRECTS = 3
 
 /**
  * Shown when X/Instagram account verification cannot reach the network.
@@ -708,6 +724,235 @@ function extractXAccount(json) {
   return undefined
 }
 
+const INSTAGRAM_USERNAME_PATTERN = /^[A-Za-z0-9._]{1,30}$/u
+const INSTAGRAM_USER_ID_PATTERN = /^[0-9]{1,30}$/u
+
+function normalizeInstagramUsername(value) {
+  if (typeof value !== 'string') return undefined
+  const name = value.trim()
+  return INSTAGRAM_USERNAME_PATTERN.test(name) ? name : undefined
+}
+
+function normalizeInstagramUserId(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined
+  const id = String(value).trim()
+  return INSTAGRAM_USER_ID_PATTERN.test(id) ? id : undefined
+}
+
+function isInstagramHost(hostname) {
+  const host = String(hostname ?? '').toLowerCase()
+  return host === 'instagram.com' || host.endsWith('.instagram.com')
+}
+
+function isInstagramLoginUrl(url) {
+  try {
+    const pathname = new URL(url).pathname
+    return /^\/(accounts\/login|login|challenge)(\/|$)/iu.test(pathname)
+  } catch {
+    return false
+  }
+}
+
+function buildInstagramWebHeaders(cookie, csrf) {
+  const headers = { ...INSTAGRAM_WEB_HEADERS, cookie }
+  if (typeof csrf === 'string' && csrf !== '') headers['x-csrftoken'] = csrf
+  return headers
+}
+
+/**
+ * Walk a parsed SSR JSON value and collect username-bearing user objects.
+ * Bounded so a hostile or huge JSON blob cannot stall verification.
+ */
+function collectInstagramUsersFromJson(value, accounts, budget, depth = 0) {
+  if (value === null || typeof value !== 'object') return
+  if (budget.count >= 20000 || depth > 16) return
+  budget.count += 1
+  if (!Array.isArray(value)) {
+    const name = normalizeInstagramUsername(value.username)
+    if (name !== undefined) {
+      const uid =
+        normalizeInstagramUserId(value.id) ??
+        normalizeInstagramUserId(value.pk) ??
+        normalizeInstagramUserId(value.pk_id) ??
+        normalizeInstagramUserId(value.user_id)
+      accounts.push({ name, uid })
+    }
+  }
+  const children = Array.isArray(value) ? value : Object.values(value)
+  for (const child of children) {
+    if (child !== null && typeof child === 'object') {
+      collectInstagramUsersFromJson(child, accounts, budget, depth + 1)
+    }
+  }
+}
+
+/** Extract the balanced `{...}` JSON object that starts at or after startIndex. */
+function extractBalancedJsonObject(text, startIndex) {
+  const start = text.indexOf('{', startIndex)
+  if (start === -1) return undefined
+  const limit = Math.min(text.length, start + 4 * 1024 * 1024)
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < limit; index += 1) {
+    const char = text[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, index + 1)
+    }
+  }
+  return undefined
+}
+
+function parseInstagramSsrJson(candidate, accounts, budget) {
+  if (typeof candidate !== 'string') return
+  const text = candidate.trim()
+  if (text === '' || text.length > 4 * 1024 * 1024) return
+  if (!text.startsWith('{') && !text.startsWith('[')) return
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return
+  }
+  collectInstagramUsersFromJson(data, accounts, budget)
+}
+
+/** Parse JSON blobs embedded in <script> tags and window._sharedData. */
+function findInstagramAccountsInSsr(html) {
+  const accounts = []
+  const budget = { count: 0 }
+  let scriptCount = 0
+  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/giu)) {
+    if (scriptCount >= 64) break
+    scriptCount += 1
+    parseInstagramSsrJson(match[1], accounts, budget)
+  }
+  const sharedIndex = html.search(/window\._sharedData\s*=\s*/u)
+  if (sharedIndex !== -1) {
+    const equals = html.indexOf('=', sharedIndex)
+    if (equals !== -1) {
+      parseInstagramSsrJson(extractBalancedJsonObject(html, equals + 1), accounts, budget)
+    }
+  }
+  return accounts
+}
+
+function firstInstagramId(text) {
+  let best
+  for (const pattern of [/"id"\s*:\s*"([0-9]{1,30})"/gu, /\\"id\\"\s*:\s*\\"([0-9]{1,30})\\"/gu]) {
+    const match = pattern.exec(text)
+    if (match !== null && (best === undefined || match.index < best.index)) {
+      best = { index: match.index, uid: match[1] }
+    }
+  }
+  return best?.uid
+}
+
+function lastInstagramId(text) {
+  let best
+  for (const pattern of [/"id"\s*:\s*"([0-9]{1,30})"/gu, /\\"id\\"\s*:\s*\\"([0-9]{1,30})\\"/gu]) {
+    for (const match of text.matchAll(pattern)) {
+      if (best === undefined || match.index > best.index) {
+        best = { index: match.index, uid: match[1] }
+      }
+    }
+  }
+  return best?.uid
+}
+
+/**
+ * Regex scan of the rendered HTML, used when the SSR payload is escaped inside
+ * a JS string (`\"username\":\"...\"`) or not a standalone JSON blob.
+ */
+function findInstagramAccountsInHtml(html) {
+  const accounts = []
+  const patterns = [
+    /"username"\s*:\s*"([^"\\]{1,64})"/gu,
+    /\\"username\\"\s*:\s*\\"([^"\\]{1,64})\\"/gu,
+  ]
+  for (const pattern of patterns) {
+    for (const match of html.matchAll(pattern)) {
+      const name = normalizeInstagramUsername(match[1])
+      if (name === undefined) continue
+      const end = match.index + match[0].length
+      // Prefer the id that follows the username in the same SSR object.
+      let uid = firstInstagramId(html.slice(end, end + 1500))
+      if (uid === undefined) {
+        const start = Math.max(0, match.index - 400)
+        uid = lastInstagramId(html.slice(start, match.index))
+      }
+      accounts.push({ name, uid })
+    }
+  }
+  return accounts
+}
+
+/**
+ * Pick the logged-in account from the rendered edit page. Prefer a candidate
+ * whose id equals the ds_user_id cookie so unrelated suggested users embedded
+ * in the same page are not mistaken for the viewer.
+ */
+function pickInstagramWebAccount(html, pairs) {
+  const accounts = [...findInstagramAccountsInSsr(html), ...findInstagramAccountsInHtml(html)]
+  if (accounts.length === 0) return undefined
+  const cookieUid = normalizeInstagramUserId(pairs.get('ds_user_id'))
+  if (cookieUid !== undefined) {
+    const matched = accounts.find((account) => account.uid === cookieUid)
+    if (matched !== undefined) return { name: matched.name, uid: matched.uid }
+  }
+  const withId = accounts.find((account) => account.uid !== undefined)
+  const chosen = withId ?? accounts[0]
+  return { name: chosen.name, uid: chosen.uid ?? cookieUid ?? '' }
+}
+
+/**
+ * Fallback verification: load the logged-in web edit page with the same cookie
+ * through accountFetch (same proxy/fetch transport as the API call), follow up
+ * to 3 redirects, and read the SSR username. Returns the account or undefined
+ * when the page has no logged-in username. Network/proxy failures propagate so
+ * callers report them as unreachable instead of an expired login.
+ */
+async function fetchInstagramWebAccount(cookie, pairs, options) {
+  const headers = buildInstagramWebHeaders(cookie, pairs.get('csrftoken'))
+  const shared = requestOptions(options)
+  let url = INSTAGRAM_WEB_EDIT_URL
+  for (let redirects = 0; redirects <= INSTAGRAM_WEB_MAX_REDIRECTS; redirects += 1) {
+    const response = await accountFetch(url, { headers, ...shared })
+    const status = response.status
+    if (status >= 300 && status < 400) {
+      if (redirects >= INSTAGRAM_WEB_MAX_REDIRECTS) return undefined
+      const location = response.headers.get('location')
+      if (location === null || location === '') return undefined
+      let next
+      try {
+        next = new URL(location, url)
+      } catch {
+        return undefined
+      }
+      if (next.protocol !== 'https:' && next.protocol !== 'http:') return undefined
+      // Never forward the user's cookie to a host outside instagram.com.
+      if (!isInstagramHost(next.hostname)) return undefined
+      url = next.href
+      continue
+    }
+    if (!response.ok) return undefined
+    const finalUrl = typeof response.url === 'string' && response.url !== '' ? response.url : url
+    if (isInstagramLoginUrl(finalUrl) || isInstagramLoginUrl(url)) return undefined
+    const html = await response.text()
+    return pickInstagramWebAccount(html, pairs)
+  }
+  return undefined
+}
+
 /**
  * Verify an X cookie by calling verify_credentials with the user's own
  * session. Returns { ok: true, account: { uid, name } } or { ok: false, message }.
@@ -742,6 +987,10 @@ export async function fetchXAccount(cookie, options) {
 
 /**
  * Verify an Instagram cookie through i.instagram.com current_user.
+ * When the API is blocked (403/429/404/5xx), rate limited, returns non-JSON or
+ * reports login_required, fall back to the www.instagram.com edit page SSR so a
+ * genuinely logged-in session is still recognized; only a fallback page without
+ * any logged-in username is reported as an expired login.
  * Returns { ok: true, account: { uid, name } } or { ok: false, message }.
  * Cookie values are never echoed in the result.
  */
@@ -760,25 +1009,52 @@ export async function fetchInstagramAccount(cookie, options) {
       headers,
       ...requestOptions(options),
     })
-    if (response.status === 401 || response.status === 403) {
-      return { ok: false, message: 'Instagram 登录已失效，请重新登录' }
+    const status = response.status
+    const text = await response.text()
+    let failure
+    if (status === 401 || status === 403) {
+      failure = { message: INSTAGRAM_EXPIRED_MESSAGE, fallback: true }
+    } else if (status === 429) {
+      failure = { message: 'Instagram 接口限流，请稍后再试', fallback: true }
+    } else if (status === 404 || status >= 500 || (status >= 300 && status < 400)) {
+      failure = { message: INSTAGRAM_EXPIRED_MESSAGE, fallback: true }
+    } else if (!response.ok) {
+      return { ok: false, message: `Instagram 账号接口返回 HTTP ${status}` }
+    } else {
+      let json
+      let parsed = false
+      try {
+        json = JSON.parse(text)
+        parsed = true
+      } catch {
+        failure = {
+          message: `接口返回的不是 JSON（HTTP ${status}）；${INSTAGRAM_EXPIRED_MESSAGE}`,
+          fallback: true,
+        }
+      }
+      if (parsed) {
+        if (json?.status === 'fail' || json?.message === 'login_required' || json?.require_login === true) {
+          failure = { message: INSTAGRAM_EXPIRED_MESSAGE, fallback: true }
+        } else {
+          const user = json?.user ?? json?.logged_in_user
+          if (user === null || typeof user !== 'object') {
+            return { ok: false, message: 'Instagram 账号接口没有返回登录信息，Cookie 可能已失效' }
+          }
+          const name = String(user.username ?? user.full_name ?? '')
+          const uid = String(user.pk ?? user.pk_id ?? user.id ?? pairs.get('ds_user_id') ?? '')
+          if (name === '' && uid === '') {
+            return { ok: false, message: 'Instagram 账号接口没有返回登录信息，Cookie 可能已失效' }
+          }
+          return { ok: true, account: { uid, name } }
+        }
+      }
     }
-    if (response.status === 429) return { ok: false, message: 'Instagram 接口限流，请稍后再试' }
-    if (!response.ok) return { ok: false, message: `Instagram 账号接口返回 HTTP ${response.status}` }
-    const json = await readJson(response)
-    if (json?.status === 'fail' || json?.message === 'login_required' || json?.require_login === true) {
-      return { ok: false, message: 'Instagram 登录已失效，请重新登录' }
+    if (failure === undefined || failure.fallback !== true) {
+      return { ok: false, message: failure?.message ?? 'Instagram 账号接口没有返回登录信息，Cookie 可能已失效' }
     }
-    const user = json?.user ?? json?.logged_in_user
-    if (user === null || typeof user !== 'object') {
-      return { ok: false, message: 'Instagram 账号接口没有返回登录信息，Cookie 可能已失效' }
-    }
-    const name = String(user.username ?? user.full_name ?? '')
-    const uid = String(user.pk ?? user.pk_id ?? user.id ?? pairs.get('ds_user_id') ?? '')
-    if (name === '' && uid === '') {
-      return { ok: false, message: 'Instagram 账号接口没有返回登录信息，Cookie 可能已失效' }
-    }
-    return { ok: true, account: { uid, name } }
+    const fallback = await fetchInstagramWebAccount(value, pairs, options)
+    if (fallback !== undefined) return { ok: true, account: fallback }
+    return { ok: false, message: failure.message }
   } catch (error) {
     return { ok: false, message: String(error?.message ?? error) }
   }
