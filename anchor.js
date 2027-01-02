@@ -84,6 +84,20 @@ function douyinRecordState(record) {
   }
 }
 
+function socialRecordState(record) {
+  const payload = recordPayload(record)
+  const cookie = typeof payload.cookie === 'string' ? payload.cookie : ''
+  const names = Array.isArray(payload.cookieNames)
+    ? payload.cookieNames.filter((name) => typeof name === 'string')
+    : []
+  return {
+    configured: cookie !== '',
+    account: accountOf(payload.account),
+    updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : '',
+    cookieFields: names.length,
+  }
+}
+
 async function directoryBytes(path) {
   let total = 0
   let entries
@@ -426,9 +440,11 @@ export function apply(ctx) {
     },
 
     async snapshot() {
-      const [bilibiliRecord, douyinRecord, videos, bytes, desktop] = await Promise.all([
+      const [bilibiliRecord, douyinRecord, xRecord, instagramRecord, videos, bytes, desktop] = await Promise.all([
         readRecord(credentials, BILIBILI_CREDENTIAL),
         readRecord(credentials, DOUYIN_CREDENTIAL),
+        readRecord(credentials, X_CREDENTIAL),
+        readRecord(credentials, INSTAGRAM_CREDENTIAL),
         listVideoLibrary(),
         directoryBytes(LIBRARY_ROOT),
         agentDesktopStatus(),
@@ -438,6 +454,8 @@ export function apply(ctx) {
         accounts: {
           bilibili: bilibiliRecordState(bilibiliRecord),
           douyin: douyinRecordState(douyinRecord),
+          x: socialRecordState(xRecord),
+          instagram: socialRecordState(instagramRecord),
         },
         library: {
           dir: LIBRARY_ROOT,
