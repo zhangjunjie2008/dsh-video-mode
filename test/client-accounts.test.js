@@ -125,7 +125,31 @@ function mountSettings(React, plugin, api) {
     await target.props.onClick()
     await instance.settle()
   }
-  return { instance, dom, card, badge, buttons, button, metaValue, click }
+  const banners = () => dom().filter((node) => /^dsh-vm-banner( |$)/.test(node.props.className ?? ''))
+  // Action feedback banners carry a dismiss button; the static ASR hint in the
+  // viewing section uses the same styles without one and is not feedback.
+  const feedbackBanners = () => banners().filter((node) => nodes(React, node).some((child) => child.type === 'button'))
+  const sections = () => dom().filter((node) => node.type === 'section')
+  const accountsSection = () => sections().find((node) => text(nodes(React, node.props.children)[0]).startsWith(zh.accountsTitle))
+  // Feedback banners render under the "Platform accounts" heading: the one
+  // matching banner lives inside the accounts section, after the section head
+  // and before the first account card, and it is the only banner on the page.
+  const bannerUnderAccountsHeading = (kind, fragment) => {
+    const matches = banners().filter((node) => node.props.className === `dsh-vm-banner ${kind}` && text(node).includes(fragment))
+    assert.equal(matches.length, 1, `exactly one ${kind} banner mentioning "${fragment}" is rendered`)
+    assert.equal(feedbackBanners().length, 1, 'the banner is not duplicated elsewhere on the page')
+    const section = accountsSection()
+    assert.ok(section, 'the accounts section is rendered')
+    const inside = nodes(React, section)
+    const bannerIndex = inside.indexOf(matches[0])
+    const headIndex = inside.findIndex((node) => node.props.className === 'dsh-vm-section-head')
+    const cardIndex = inside.findIndex((node) => node.props.className === 'dsh-vm-account')
+    assert.ok(headIndex >= 0 && bannerIndex > headIndex, 'the banner comes after the accounts section head')
+    assert.ok(cardIndex > bannerIndex, 'the banner comes before the first account card')
+    return matches[0]
+  }
+  const occurrences = (haystack, needle) => haystack.split(needle).length - 1
+  return { instance, dom, card, badge, buttons, button, metaValue, click, banners, feedbackBanners, sections, accountsSection, bannerUnderAccountsHeading, occurrences }
 }
 
 globalThis.window = {
@@ -229,7 +253,14 @@ test('the X card walks from not signed in through signing in to signed in, then 
   await view.click('登录')
   assert.deepEqual(calls.filter((call) => call.name === 'xLoginStart').length, 1)
   assert.equal(view.badge('X (Twitter)'), '登录中…')
-  assert.ok(text(view.card('X (Twitter)')).includes('登录窗口已打开，请在窗口中登录 X'))
+  const signingIn = text(view.card('X (Twitter)'))
+  assert.ok(signingIn.includes('登录窗口已打开，请在窗口中登录 X'))
+  // The long "a separate window will open / close it to save" paragraph is
+  // not repeated under the status box; only the captcha / Cookie note stays.
+  assert.ok(!signingIn.includes('会打开一个独立的浏览器窗口'))
+  assert.ok(!signingIn.includes('登录完成后关闭这个窗口'))
+  assert.equal(view.occurrences(signingIn, '自动读取'), 1)
+  assert.ok(signingIn.includes('不会绕过验证码'))
   assert.equal(view.button('X (Twitter)', '登录'), undefined)
   assert.ok(view.button('X (Twitter)', '取消登录'))
   // The Instagram card is unaffected.
@@ -256,7 +287,9 @@ test('the X card walks from not signed in through signing in to signed in, then 
   assert.ok(view.button('X (Twitter)', '重新登录'))
   assert.ok(view.button('X (Twitter)', '测试连接'))
   assert.ok(view.button('X (Twitter)', '退出登录'))
-  assert.ok(view.dom().some((node) => node.props.className === 'dsh-vm-banner ok' && text(node).includes('X 登录成功')))
+  view.bannerUnderAccountsHeading('ok', 'X 登录成功')
+  // Back to not signed in, the full sign-in explanation is shown again.
+  assert.equal(view.occurrences(text(view.card('X (Twitter)')), '会打开一个独立的浏览器窗口'), 1)
   // The poll loop stops once the login is confirmed.
   t.mock.timers.tick(6000)
   await view.instance.settle()
@@ -293,7 +326,7 @@ test('a test connection after signing in keeps the cookie field count and refres
   assert.equal(view.badge('X (Twitter)'), '已登录')
   assert.equal(view.metaValue('X (Twitter)', '账号'), 'alice_renamed')
   assert.equal(view.metaValue('X (Twitter)', 'Cookie 字段数'), '5')
-  assert.ok(view.dom().some((node) => node.props.className === 'dsh-vm-banner ok' && text(node).includes('X Cookie 可用')))
+  view.bannerUnderAccountsHeading('ok', 'X Cookie 可用')
   view.instance.unmount()
 })
 
@@ -328,7 +361,7 @@ test('cancelling the login, a failed start and a failed poll all return the card
   t.mock.timers.tick(2000)
   await view.instance.settle()
   assert.equal(view.badge('Instagram'), '还没有登录')
-  assert.ok(view.dom().some((node) => node.props.className === 'dsh-vm-banner error' && text(node).includes('当前没有正在进行的 Instagram 登录')))
+  view.bannerUnderAccountsHeading('error', '当前没有正在进行的 Instagram 登录')
   view.instance.unmount()
 })
 
@@ -341,7 +374,7 @@ test('the settings page reports a failed login start and cancels login windows o
   await view.instance.settle()
   await view.click('登录')
   assert.equal(view.badge('X (Twitter)'), '还没有登录')
-  assert.ok(view.dom().some((node) => node.props.className === 'dsh-vm-banner error' && text(node).includes('未找到可用的浏览器')))
+  view.bannerUnderAccountsHeading('error', '未找到可用的浏览器')
   assert.equal(calls.filter((call) => call.name === 'xLoginPoll').length, 0)
 
   view.instance.unmount()
@@ -407,6 +440,55 @@ test('the login window card edits loginBrowser and loginProfileDir through updat
   await view.instance.settle()
   assert.deepEqual(patches.at(-1), { loginProfileDir: '' })
   assert.equal(inputFinder().props.value, defaultProfileDir)
-  assert.ok(view.dom().some((node) => node.props?.className === 'dsh-vm-banner ok' && text(node).includes('登录 profile 目录已更新')))
+  view.bannerUnderAccountsHeading('ok', '登录 profile 目录已更新')
   view.instance.unmount()
+})
+
+test('the Douyin card swaps the "a window will open" hint for a short note while the QR window is open', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { api } = createApi({ snapshot: () => Promise.resolve(snapshotWith()) })
+  const view = mountSettings(React, plugin, api)
+  await view.instance.settle()
+  assert.ok(text(view.card('抖音')).includes('会打开一个独立的 Edge 扫码窗口'))
+
+  await view.click('抖音扫码登录', '抖音')
+  assert.equal(view.badge('抖音'), '登录中…')
+  const scanning = text(view.card('抖音'))
+  assert.ok(scanning.includes(plugin.__test.uiLocales.zh.douyinQrWaiting))
+  assert.ok(!scanning.includes('会打开一个独立的 Edge 扫码窗口'))
+  assert.ok(scanning.includes('若窗口要求二次验证'))
+  view.instance.unmount()
+})
+
+test('feedback from other sections and from a failed load is still visible', async () => {
+  // A non-account action (exporting notes) fails: the error banner is still
+  // rendered, once, under the accounts heading.
+  const { api } = createApi({
+    snapshot: () => Promise.resolve(snapshotWith()),
+    exportNotes: () => Promise.reject(new Error('disk full')),
+  })
+  const view = mountSettings(React, plugin, api)
+  await view.instance.settle()
+  const exportButton = view.dom().find((node) => node.type === 'button' && text(node) === '导出笔记')
+  assert.ok(exportButton, 'the export button is rendered')
+  await exportButton.props.onClick()
+  await view.instance.settle()
+  assert.ok(view.sections().length > 1, 'the settings sections are rendered')
+  view.bannerUnderAccountsHeading('error', '导出失败：disk full')
+  view.instance.unmount()
+
+  // Before the snapshot loads there is no accounts section, so a load error
+  // stays at the top of the page instead of disappearing.
+  const broken = createApi({ snapshot: () => Promise.reject(new Error('offline')) })
+  const fallback = mountSettings(React, plugin, broken.api)
+  await fallback.instance.settle()
+  assert.equal(fallback.sections().length, 0)
+  assert.equal(fallback.feedbackBanners().length, 1)
+  assert.ok(text(fallback.feedbackBanners()[0]).includes('设置加载失败：offline'))
+  const page = fallback.dom()
+  const bannerIndex = page.indexOf(fallback.feedbackBanners()[0])
+  const headIndex = page.findIndex((node) => node.props.className === 'dsh-vm-head')
+  const cardIndex = page.findIndex((node) => typeof node.props.className === 'string' && node.props.className.includes('dsh-vm-card'))
+  assert.ok(headIndex >= 0 && bannerIndex > headIndex && cardIndex > bannerIndex, 'the load error sits between the header and the retry card')
+  fallback.instance.unmount()
 })

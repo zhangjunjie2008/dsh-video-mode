@@ -67,6 +67,36 @@ test('the login window settings have paired zh/en copy and close-the-window sign
   assert.equal(zh.loginBrowserChrome, 'Google Chrome')
 })
 
+test('the sign-in progress hints are paired zh/en and do not repeat the status line or the card copy', () => {
+  const { zh, en } = plugin.__test.uiLocales
+  for (const key of ['socialLoginActiveHint', 'douyinQrActiveHint']) {
+    assert.equal(typeof zh[key], 'string', `zh.${key}`)
+    assert.ok(zh[key].length > 0, `zh.${key} is not empty`)
+    assert.equal(typeof en[key], 'string', `en.${key}`)
+    assert.ok(en[key].length > 0, `en.${key} is not empty`)
+    assert.ok(!/[\u4e00-\u9fff]/u.test(en[key]), `${key} en has no Chinese text`)
+  }
+  // While signing in, the status line says "close the window and the login is
+  // read automatically"; the hint under it must not say that again.
+  for (const key of ['xLoginWaiting', 'igLoginWaiting']) {
+    assert.ok(zh[key].includes('关闭该窗口'), `${key} explains the close-the-window step`)
+  }
+  assert.ok(!zh.socialLoginActiveHint.includes('关闭'))
+  assert.ok(!zh.socialLoginActiveHint.includes('自动读取'))
+  assert.ok(!en.socialLoginActiveHint.toLowerCase().includes('close the window'))
+  assert.ok(zh.socialLoginActiveHint.includes('验证码') && zh.socialLoginActiveHint.includes('Cookie'))
+  // The Douyin QR window is already open while signing in, so the hint must
+  // not talk about a window that "will open".
+  assert.ok(!zh.douyinQrActiveHint.includes('会打开'))
+  assert.ok(!en.douyinQrActiveHint.toLowerCase().includes('opens'))
+  // The profile directory hint no longer repeats the "profile is kept so the
+  // site remembers this device" sentence that the card description carries.
+  assert.ok(zh.loginWindowDesc.includes('记住这台设备'))
+  assert.ok(!zh.loginProfileDirHint.includes('记住这台设备'))
+  assert.ok(en.loginWindowDesc.toLowerCase().includes('remembers this device'))
+  assert.ok(!en.loginProfileDirHint.toLowerCase().includes('remembers this device'))
+})
+
 class FakeElement {}
 globalThis.Element = FakeElement
 

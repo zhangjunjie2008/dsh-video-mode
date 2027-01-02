@@ -641,7 +641,7 @@ window.__ModuleLoader__.load({
         .dsh-vm-account-desc{margin:0;font-size:12px;line-height:1.65;color:var(--dsw-alias-label-tertiary);min-height:4.95em;}
         .dsh-vm-account-meta{display:flex;flex-direction:column;gap:5px;font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);}
         .dsh-vm-account-meta-row{display:flex;justify-content:space-between;gap:12px;}
-        .dsh-vm-account-meta-key{color:var(--dsw-alias-label-tertiary);}
+        .dsh-vm-account-meta-key{flex:none;white-space:nowrap;color:var(--dsw-alias-label-tertiary);}
         .dsh-vm-account-meta-value{min-width:0;text-align:right;word-break:break-word;}
         .dsh-vm-account-body{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;}
         .dsh-vm-account-body .dsh-vm-hint{margin:0;}
@@ -1084,6 +1084,10 @@ window.__ModuleLoader__.load({
       igLoginWaiting: '登录窗口已打开，请在窗口中登录 Instagram（需要代理）；登录完成后关闭该窗口，插件会自动读取并保存登录态…',
       xLoginHint: '会打开一个独立的浏览器窗口（不开放调试端口）并显示 X 自己的登录页。请在该窗口里完成登录，登录完成后关闭这个窗口，插件会自动读取登录态并保存。若出现验证码或二次验证，请按提示完成；不会绕过验证码，也不会在这里显示 Cookie 明文。',
       igLoginHint: '会打开一个独立的浏览器窗口（不开放调试端口）并显示 Instagram 自己的登录页。请在该窗口里完成登录，登录完成后关闭这个窗口，插件会自动读取登录态并保存。若出现验证码或二次验证，请按提示完成；不会绕过验证码，也不会在这里显示 Cookie 明文。',
+      // Shown under the status box while the login window is open; the status
+      // text already says "close the window and the login is read", so this
+      // only adds what the status does not.
+      socialLoginActiveHint: '如遇验证码或二次验证，请在登录窗口中按提示完成；插件不会绕过验证码，也不会在这里显示 Cookie 明文。',
       loginWindowTitle: '登录窗口与 profile',
       loginWindowDesc: 'X / Instagram 登录使用独立浏览器窗口；每个平台的登录 profile 会一直保留，以便平台记住这台设备。',
       loginBrowser: '登录窗口浏览器',
@@ -1092,7 +1096,7 @@ window.__ModuleLoader__.load({
       loginBrowserChrome: 'Google Chrome',
       loginProfileDir: '登录 profile 目录',
       loginProfileDirPlaceholder: '留空使用默认持久目录',
-      loginProfileDirHint: '留空 = 使用默认持久目录；每个平台的登录 profile 会一直保留，以便 X / Instagram 记住这台设备。自定义目录需为绝对路径，不能是磁盘根目录、主目录或系统目录。',
+      loginProfileDirHint: '留空 = 使用默认持久目录；自定义目录需为绝对路径，不能是磁盘根目录、主目录或系统目录。',
       loginProfileDirSave: '保存 profile 目录',
       loginProfileDirSaved: '登录 profile 目录已更新',
       loginProfileDirSame: '已经是当前的登录 profile 目录',
@@ -1120,6 +1124,9 @@ window.__ModuleLoader__.load({
       douyinQrCancelled: '已取消抖音扫码',
       douyinQrSuccess: '抖音扫码登录成功',
       douyinQrBrowserHint: '会打开一个独立的 Edge 扫码窗口，二维码在窗口里显示。登录完成后会自动保存 Cookie 并关闭临时窗口；二维码加载可能需要几秒。若窗口要求二次验证，请按提示完成。',
+      // Shown under the status box while the Douyin QR window is open (the
+      // window is already open, so the "a window will open" wording is dropped).
+      douyinQrActiveHint: '二维码在窗口里显示，加载可能需要几秒；登录完成后会自动保存 Cookie 并关闭临时窗口。若窗口要求二次验证，请按提示完成。',
       biliLoggedOut: '已退出 B 站登录',
       douyinCleared: '已清除抖音 Cookie',
       biliLoginSuccess: 'B 站登录成功',
@@ -1372,6 +1379,7 @@ window.__ModuleLoader__.load({
       socialVerified: 'Login is usable',
       xLoginWaiting: 'The login window is open. Sign in to X there (proxy required), then close the window when finished and the plugin reads and saves the login automatically…',
       igLoginWaiting: 'The login window is open. Sign in to Instagram there (proxy required), then close the window when finished and the plugin reads and saves the login automatically…',
+      socialLoginActiveHint: 'If a captcha or extra verification appears, follow the instructions in the login window. Captchas are not bypassed and the Cookie is never shown here in plain text.',
       xLoginHint: 'A separate browser window (with no debugging port) opens with X’s own login page. Sign in there, then close the window when you are done and the plugin reads and saves the login automatically. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
       igLoginHint: 'A separate browser window (with no debugging port) opens with Instagram’s own login page. Sign in there, then close the window when you are done and the plugin reads and saves the login automatically. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
       loginWindowTitle: 'Login window and profile',
@@ -1382,7 +1390,7 @@ window.__ModuleLoader__.load({
       loginBrowserChrome: 'Google Chrome',
       loginProfileDir: 'Login profile directory',
       loginProfileDirPlaceholder: 'Leave empty for the default persistent directory',
-      loginProfileDirHint: 'Leave empty to use the default persistent directory; each platform keeps its login profile so X / Instagram remembers this device. A custom directory must be an absolute path and cannot be a drive root, your home directory or a system directory.',
+      loginProfileDirHint: 'Leave empty to use the default persistent directory. A custom directory must be an absolute path and cannot be a drive root, your home directory or a system directory.',
       loginProfileDirSave: 'Save profile directory',
       loginProfileDirSaved: 'Login profile directory updated',
       loginProfileDirSame: 'That is already the current login profile directory',
@@ -1410,6 +1418,7 @@ window.__ModuleLoader__.load({
       douyinQrCancelled: 'Douyin scan cancelled',
       douyinQrSuccess: 'Signed in to Douyin',
       douyinQrBrowserHint: 'A separate Edge window opens with Douyin’s own QR code. After sign-in, the Cookie is saved automatically and the temporary window closes. The QR code can take a few seconds to appear. If the window requests additional verification, follow its instructions.',
+      douyinQrActiveHint: 'The QR code shows in the window and can take a few seconds to appear; after sign-in the Cookie is saved automatically and the temporary window closes. If the window requests additional verification, follow its instructions.',
       biliLoggedOut: 'Signed out of Bilibili',
       douyinCleared: 'Douyin Cookie cleared',
       biliLoginSuccess: 'Signed in to Bilibili',
@@ -2571,6 +2580,12 @@ window.__ModuleLoader__.load({
       }
 
       function renderBanners() {
+        // Rendered directly under the "Platform accounts" heading (see the
+        // main render below) so sign-in / test / sign-out feedback shows next
+        // to the account cards instead of at the very top of the page. The
+        // heading is the first section after the compact header, so feedback
+        // from other sections (save, directory, diagnostics) stays near the
+        // top as before, and every message appears exactly once.
         return [
           error !== ''
             ? h('div', { key: 'error', className: 'dsh-vm-banner error', role: 'alert' },
@@ -2689,7 +2704,9 @@ window.__ModuleLoader__.load({
                   disabled: busy !== '',
                   onClick: () => void cancelDouyinQrLogin(),
                 }, t('douyinQrCancel'))),
-              h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')))
+              // The window is already open: keep only what the status line
+              // does not say instead of repeating the "a window will open" text.
+              h('p', { className: 'dsh-vm-hint' }, t('douyinQrActiveHint')))
             : h(React.Fragment, null,
               h('div', { className: 'dsh-vm-account-actions' },
                 h(SettingsButton, {
@@ -2757,7 +2774,9 @@ window.__ModuleLoader__.load({
                   disabled: busy !== '',
                   onClick: () => void cancelSocialLogin(target),
                 }, t('socialCancel'))),
-              h('p', { className: 'dsh-vm-hint' }, t(target.hintKey)))
+              // The status line already says "close the window and the login
+              // is read automatically", so only the captcha / Cookie note stays.
+              h('p', { className: 'dsh-vm-hint' }, t('socialLoginActiveHint')))
             : h(React.Fragment, null,
               h('div', { className: 'dsh-vm-account-actions' },
                 h(SettingsButton, {
@@ -3293,6 +3312,7 @@ window.__ModuleLoader__.load({
       }
 
       if (snapshot === null) {
+        // No accounts section exists yet, so load errors stay at the top.
         return h('div', { className: 'dsh-vm-page' },
           h('style', null, videoSettingsStyles()),
           renderHeader(),
@@ -3307,10 +3327,10 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dsh-vm-page' },
         h('style', null, videoSettingsStyles()),
         renderHeader(),
-        ...renderBanners(),
         renderPlatformSupport(),
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('accountsTitle'), description: t('accountsDesc') }),
+          ...renderBanners(),
           h('div', { className: 'dsh-vm-accounts' },
             renderBilibiliCard(),
             renderDouyinCard(),
