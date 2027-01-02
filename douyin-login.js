@@ -4,22 +4,28 @@
  * These sites' web login flows are protected by browser fingerprints and are
  * deliberately not reproduced here. Instead, this module opens a real, clean
  * Chromium window with an isolated profile, lets the user complete the site's
- * own login (QR scan / password / 2FA), and reads the resulting session cookies
- * over localhost CDP. No bypass or CAPTCHA handling is attempted.
+ * own login (QR scan / password / 2FA), and reads the resulting session cookies.
+ * No bypass or CAPTCHA handling is attempted.
  *
- * The zero-dependency CDP infrastructure (Node built-in WebSocket + a random
- * loopback debugging port + a dedicated --user-data-dir profile) is shared by
- * all platforms. Douyin keeps its original temporary-profile QR flow; X and
- * Instagram open their login page directly and are considered signed in once
- * CDP reports the platform's session cookie (X: auth_token, IG: sessionid).
- * A persistent profile directory can be supplied (from settings) so the login
- * survives across runs; otherwise a temporary profile is used and removed.
+ * Two engine modes share the window lifecycle:
+ * - Douyin keeps its original temporary-profile QR flow over localhost CDP
+ *   (Node built-in WebSocket + a random loopback debugging port).
+ * - X / Instagram use "quiet login": a normal browser window WITHOUT any
+ *   --remote-debugging-* flags (no automation fingerprint for risk control).
+ *   start() returns waiting immediately; while the window is open poll()
+ *   returns waiting; once the user closes the window, poll() decrypts the
+ *   session cookies from the persistent profile on disk (browser-cookie-read.js,
+ *   zero npm dependencies) and reports candidate / expired.
+ *   A persistent profile directory can be supplied (from settings); when it is
+ *   empty X/IG fall back to a default persistent directory (never a throwaway
+ *   temp profile), so the login survives across runs.
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { readChromiumCookies } from './browser-cookie-read.js'
 
 export const DOUYIN_LOGIN_URL = 'https://www.douyin.com/jingxuan'
 export const X_LOGIN_URL = 'https://x.com/login'
@@ -32,8 +38,9 @@ const START_TIMEOUT_MS = 20000
  * login window. They are read here by convention from a settings snapshot; the
  * settings store validates/persists them. Keeping the names in one place makes
  * the cross-workstation contract explicit and easy to align.
- * - loginProfileDir: optional persistent browser profile directory. When empty
- *   a throwaway temporary profile is used (and deleted on close).
+ * - loginProfileDir: optional persistent browser profile directory. When empty,
+ *   Douyin uses a throwaway temporary profile (deleted on close) while X/IG
+ *   fall back to defaultLoginProfileDir() so their login persists.
  * - loginBrowser: 'auto' | 'edge' | 'chrome' preference for the login window.
  */
 export const LOGIN_PROFILE_DIR_SETTING = 'loginProfileDir'
@@ -47,6 +54,22 @@ export function readLoginWindowSettings(settings) {
   const rawBrowser = String(source[LOGIN_BROWSER_SETTING] ?? '').toLowerCase()
   const browser = rawBrowser === 'edge' || rawBrowser === 'chrome' ? rawBrowser : 'auto'
   return { profileDir, browser }
+}
+
+/**
+ * Default persistent profile directory for the quiet X/IG login window, used
+ * when settings leave loginProfileDir empty. Lives under the user's app-data
+ * area (never a temp dir, never deleted on close) and outside ~/.dsh so it
+ * satisfies the settings-store directory safety rules if the user adopts it.
+ */
+export function defaultLoginProfileDir() {
+  const appData =
+    process.platform === 'win32'
+      ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+      : process.platform === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support')
+        : process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+  return join(appData, 'dsh-video-mode', 'login-profile')
 }
 
 function delay(ms) {
@@ -383,11 +406,11 @@ async function openDouyinLoginDialog(page, isAlive) {
   return false
 }
 
-function stopProcessTree(child) {
+function stopProcessTree(child, spawnImpl = spawn) {
   if (child === undefined || child.exitCode !== null || child.killed) return
   if (process.platform === 'win32' && Number.isInteger(child.pid)) {
     try {
-      const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+      const killer = spawnImpl('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
         windowsHide: true,
         stdio: 'ignore',
       })
@@ -408,7 +431,8 @@ function stopProcessTree(child) {
  * Per-platform login descriptors. `collect` decides when the user is signed in;
  * `openDialog` (Douyin only) drives the site's own login panel open. `messages`
  * keeps each platform's user-facing wording. The shared engine below consumes
- * these so the CDP/browser lifecycle is written once.
+ * these so the browser lifecycle is written once. `quiet: true` (X/Instagram)
+ * selects the no-CDP mode: a normal window, cookies read after it is closed.
  */
 const LOGIN_TARGETS = Object.freeze({
   douyin: {
@@ -438,6 +462,7 @@ const LOGIN_TARGETS = Object.freeze({
     platform: 'x',
     loginUrl: X_LOGIN_URL,
     tempPrefix: 'dsh-x-login-',
+    quiet: true,
     collect: collectXCookies,
     openDialog: undefined,
     helperMessages: { exited: '登录浏览器提前退出', timeout: '等待登录浏览器启动超时', notFound: '没有找到 X 登录页面' },
@@ -446,12 +471,13 @@ const LOGIN_TARGETS = Object.freeze({
       profileCreateFail: (detail) => `无法创建登录浏览器配置目录：${detail}`,
       cancelled: 'X 登录已取消',
       startOpened: (name) =>
-        `已在 ${name} 中打开 X 登录窗口；请用你自己的账号完成登录（含两步验证）。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+        `已在 ${name} 中打开 X 登录窗口；请用你自己的账号完成登录（含两步验证）。登录完成后直接关闭窗口，插件会自动读取并保存登录态。窗口可在设置页取消。`,
       startFallback: (name) =>
-        `已在 ${name} 中打开 X 登录窗口；请用你自己的账号完成登录。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+        `已在 ${name} 中打开 X 登录窗口；请用你自己的账号完成登录。登录完成后直接关闭窗口，插件会自动读取并保存登录态。窗口可在设置页取消。`,
       startFail: (detail) => `打开登录浏览器失败：${detail}`,
       pollIdle: '当前没有正在进行的 X 登录',
       browserClosed: '登录浏览器已关闭；如果还没登录成功，请重新点击登录',
+      noSessionAfterClose: '未检测到登录态，请重新登录',
       loginTimeout: 'X 登录超时，请重新点击登录',
       cancelNone: '没有正在进行的 X 登录',
       cancelDone: '已取消 X 登录',
@@ -461,6 +487,7 @@ const LOGIN_TARGETS = Object.freeze({
     platform: 'instagram',
     loginUrl: INSTAGRAM_LOGIN_URL,
     tempPrefix: 'dsh-ig-login-',
+    quiet: true,
     collect: collectInstagramCookies,
     openDialog: undefined,
     helperMessages: { exited: '登录浏览器提前退出', timeout: '等待登录浏览器启动超时', notFound: '没有找到 Instagram 登录页面' },
@@ -469,12 +496,13 @@ const LOGIN_TARGETS = Object.freeze({
       profileCreateFail: (detail) => `无法创建登录浏览器配置目录：${detail}`,
       cancelled: 'Instagram 登录已取消',
       startOpened: (name) =>
-        `已在 ${name} 中打开 Instagram 登录窗口；请用你自己的账号完成登录（含两步验证）。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+        `已在 ${name} 中打开 Instagram 登录窗口；请用你自己的账号完成登录（含两步验证）。登录完成后直接关闭窗口，插件会自动读取并保存登录态。窗口可在设置页取消。`,
       startFallback: (name) =>
-        `已在 ${name} 中打开 Instagram 登录窗口；请用你自己的账号完成登录。检测到登录态后会自动保存 Cookie。窗口可在设置页取消。`,
+        `已在 ${name} 中打开 Instagram 登录窗口；请用你自己的账号完成登录。登录完成后直接关闭窗口，插件会自动读取并保存登录态。窗口可在设置页取消。`,
       startFail: (detail) => `打开登录浏览器失败：${detail}`,
       pollIdle: '当前没有正在进行的 Instagram 登录',
       browserClosed: '登录浏览器已关闭；如果还没登录成功，请重新点击登录',
+      noSessionAfterClose: '未检测到登录态，请重新登录',
       loginTimeout: 'Instagram 登录超时，请重新点击登录',
       cancelNone: '没有正在进行的 Instagram 登录',
       cancelDone: '已取消 Instagram 登录',
@@ -483,21 +511,39 @@ const LOGIN_TARGETS = Object.freeze({
 })
 
 /**
- * Shared dedicated-window login engine. Opens an isolated Chromium window over
- * CDP, waits for the platform's session cookie, and returns it for credential
+ * Shared dedicated-window login engine. Opens an isolated Chromium window,
+ * waits for the platform's session cookie, and returns it for credential
  * storage. Cookie values are only returned to the caller for durable storage;
  * they are never logged. A persistent profile (options.profileDir) is kept on
  * close; a temporary profile is removed.
+ *
+ * Targets marked `quiet` (X / Instagram) skip CDP entirely: the window opens
+ * without any --remote-debugging-* flag, start() returns waiting immediately,
+ * and poll() reads the cookies from the persistent profile once the user has
+ * closed the window (zero-dependency decryption, see browser-cookie-read.js).
+ * Douyin keeps the original CDP flow (waitForDevToolsPort → findLoginPage →
+ * CdpConnection → Network.getAllCookies polling).
+ *
+ * Test seams: options.spawn injects the child_process spawn implementation and
+ * options.cookieReader injects the profile cookie reader; production callers
+ * pass neither.
  */
 export class DedicatedWindowLogin {
   constructor(platform, options = {}) {
     const target = LOGIN_TARGETS[platform]
     if (target === undefined) throw new Error(`不支持的登录平台：${String(platform)}`)
     this.target = target
-    this.profileDir = typeof options.profileDir === 'string' && options.profileDir.trim() !== '' ? options.profileDir.trim() : undefined
+    this.quiet = target.quiet === true
+    const rawProfileDir = typeof options.profileDir === 'string' ? options.profileDir.trim() : ''
+    // Quiet targets always keep a persistent profile: an explicit directory
+    // from settings, or the default app-data directory. Douyin keeps its
+    // throwaway temp profile when no directory is configured.
+    this.profileDir = rawProfileDir !== '' ? rawProfileDir : this.quiet ? defaultLoginProfileDir() : undefined
     this.browserPrefer = options.browser === 'edge' || options.browser === 'chrome' ? options.browser : 'auto'
     this.browserPath = typeof options.browserPath === 'string' && options.browserPath !== '' ? options.browserPath : undefined
     this.loginTimeoutMs = Number.isFinite(options.loginTimeoutMs) && options.loginTimeoutMs > 0 ? options.loginTimeoutMs : LOGIN_TIMEOUT_MS
+    this.spawnImpl = typeof options.spawn === 'function' ? options.spawn : spawn
+    this.cookieReader = typeof options.cookieReader === 'function' ? options.cookieReader : readChromiumCookies
     this.session = undefined
     this.generation = 0
   }
@@ -531,17 +577,19 @@ export class DedicatedWindowLogin {
       if (!persistent) await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
       return { ok: false, status: 'cancelled', message: this.target.messages.cancelled }
     }
+    // Quiet mode: a normal window with the login URL as a plain argument and
+    // NO debugging endpoint at all (no automation fingerprint for risk control).
     const args = [
       `--user-data-dir=${userDataDir}`,
-      '--remote-debugging-port=0',
-      '--remote-debugging-address=127.0.0.1',
-      '--remote-allow-origins=*',
+      ...(this.quiet
+        ? []
+        : ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--remote-allow-origins=*']),
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-sync',
       '--disable-background-networking',
       '--window-size=1080,760',
-      `--app=${this.target.loginUrl}`,
+      ...(this.quiet ? [this.target.loginUrl] : [`--app=${this.target.loginUrl}`]),
     ]
     const session = {
       browser,
@@ -554,21 +602,35 @@ export class DedicatedWindowLogin {
       exited: false,
       started: false,
       userAgent: undefined,
+      spawnError: undefined,
     }
     this.session = session
     try {
-      const child = spawn(browser.path, args, {
+      const child = this.spawnImpl(browser.path, args, {
         windowsHide: false,
         detached: false,
         stdio: 'ignore',
       })
       session.child = child
-      child.once('error', () => {
+      child.once('error', (error) => {
+        session.spawnError = error
         session.exited = true
       })
       child.once('exit', () => {
         session.exited = true
       })
+      if (this.quiet) {
+        // No CDP handshake: the window is up and the user logs in manually.
+        // The session cookie is read from disk after they close the window.
+        session.started = true
+        return {
+          ok: true,
+          status: 'waiting',
+          browser: browser.name,
+          dialogOpened: true,
+          message: this.target.messages.startOpened(browser.name),
+        }
+      }
       const isAlive = () => !session.closed && !session.exited
       const port = await waitForDevToolsPort(userDataDir, isAlive, this.target.helperMessages)
       const target = await findLoginPage(port, isAlive, this.target.helperMessages)
@@ -610,10 +672,11 @@ export class DedicatedWindowLogin {
 
   async poll() {
     const session = this.session
-    if (session === undefined || session.page === undefined || !session.started) {
+    if (session === undefined || !session.started || (!this.quiet && session.page === undefined)) {
       return { ok: false, status: 'idle', message: this.target.messages.pollIdle }
     }
     if (session.closed) return { ok: false, status: 'cancelled', message: this.target.messages.cancelled }
+    if (this.quiet) return this.pollQuietSession(session)
     if (session.exited || session.page.closed) {
       await this.closeSession(session, false)
       return { ok: false, status: 'expired', message: this.target.messages.browserClosed }
@@ -645,6 +708,45 @@ export class DedicatedWindowLogin {
     }
   }
 
+  /**
+   * Quiet-mode poll (X / Instagram). While the window is alive: waiting (with
+   * the shared loginTimeoutMs budget). Once the user closes the window: decrypt
+   * the profile's cookies and let the platform collector decide — candidate
+   * when the session cookie is present, otherwise expired asking for a re-login.
+   */
+  async pollQuietSession(session) {
+    if (session.exited) {
+      if (session.spawnError !== undefined) {
+        const detail = String(session.spawnError?.message ?? session.spawnError)
+        await this.closeSession(session, false)
+        return { ok: false, status: 'expired', message: this.target.messages.startFail(detail) }
+      }
+      let cookies = []
+      try {
+        cookies = await this.cookieReader(session.userDataDir)
+      } catch {
+        /* an unreadable profile is treated as "no login state detected" */
+      }
+      const collected = this.target.collect(cookies)
+      await this.closeSession(session, false)
+      if (collected.hasSession) {
+        return {
+          ok: true,
+          status: 'candidate',
+          cookie: collected.cookie,
+          cookieNames: collected.cookieNames,
+          userAgent: session.userAgent,
+        }
+      }
+      return { ok: false, status: 'expired', message: this.target.messages.noSessionAfterClose }
+    }
+    if (Date.now() - session.openedAt > this.loginTimeoutMs) {
+      await this.closeSession(session, true)
+      return { ok: false, status: 'expired', message: this.target.messages.loginTimeout }
+    }
+    return { ok: true, status: 'waiting', browser: session.browser.name }
+  }
+
   async cancel() {
     this.generation += 1
     const session = this.session
@@ -674,7 +776,7 @@ export class DedicatedWindowLogin {
       /* already closed */
     }
     await delay(250)
-    stopProcessTree(session.child)
+    stopProcessTree(session.child, this.spawnImpl)
     await delay(350)
     if (this.session === session) this.session = undefined
     // A persistent profile is the user's durable login store: never delete it.
@@ -697,7 +799,11 @@ export class DouyinBrowserLogin extends DedicatedWindowLogin {
 /**
  * X / Instagram dedicated-window sign-in. Construct with the platform and an
  * optional { profileDir, browser, browserPath } taken from settings via
- * readLoginWindowSettings(). Same start/poll/cancel/complete contract as Douyin.
+ * readLoginWindowSettings(). Same start/poll/cancel/complete contract as Douyin,
+ * but in quiet mode: no CDP debugging port; start() returns waiting right away
+ * and poll() yields candidate/expired only after the user closes the window
+ * (cookies are then decrypted from the persistent profile). An empty profileDir
+ * falls back to defaultLoginProfileDir() instead of a throwaway temp profile.
  */
 export class SocialBrowserLogin extends DedicatedWindowLogin {
   constructor(platform, options = {}) {

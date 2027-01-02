@@ -1,14 +1,21 @@
 /**
  * Offline tests for the generalized dedicated-window login (douyin-login.js).
- * Covers the pure cookie collectors, the settings-key reader, and the login
- * classes' construction / idle-state contract. The live CDP start/poll flow
- * needs a real browser + the user's own login and is verified manually, not here.
+ * Covers the pure cookie collectors, the settings-key reader, the login
+ * classes' construction / idle-state contract, and — with an injectable fake
+ * spawn — the X/IG quiet-login flow (no CDP debugging flags; cookies are read
+ * from the persistent profile after the user closes the window) plus the
+ * unchanged Douyin CDP flow. The live browser login itself needs a real
+ * browser + the user's own account and is verified manually, not here.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { createCipheriv, createHash, randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 
 import {
   DOUYIN_LOGIN_URL,
@@ -21,12 +28,14 @@ import {
   collectXCookies,
   collectInstagramCookies,
   readLoginWindowSettings,
+  defaultLoginProfileDir,
   findBrowserExecutable,
   DedicatedWindowLogin,
   DouyinBrowserLogin,
   SocialBrowserLogin,
   createSocialBrowserLogin,
 } from '../douyin-login.js'
+import { readChromiumCookies } from '../browser-cookie-read.js'
 
 const NOW = 1_700_000_000_000
 const cookie = (overrides) => ({ name: 'x', value: 'v', domain: '.x.com', path: '/', expires: -1, ...overrides })
@@ -183,10 +192,14 @@ test('login classes expose the start/poll/cancel/complete contract and idle safe
   assert.equal((await douyin.poll()).status, 'idle')
 })
 
-test('persistent profileDir is normalized; empty/whitespace falls back to a temp profile', () => {
-  assert.equal(new SocialBrowserLogin('x', { profileDir: '  ' }).profileDir, undefined)
-  assert.equal(new SocialBrowserLogin('x', {}).profileDir, undefined)
+test('profileDir normalization: X/IG fall back to a persistent default, Douyin stays temporary', () => {
+  const fallback = defaultLoginProfileDir()
+  assert.match(fallback, /dsh-video-mode[\\/]login-profile$/u)
+  assert.equal(new SocialBrowserLogin('x', { profileDir: '  ' }).profileDir, fallback)
+  assert.equal(new SocialBrowserLogin('x', {}).profileDir, fallback)
   assert.equal(new SocialBrowserLogin('instagram', { profileDir: 'C:\\login\\ig' }).profileDir, 'C:\\login\\ig')
+  assert.equal(new DouyinBrowserLogin().profileDir, undefined)
+  assert.equal(new DedicatedWindowLogin('douyin', {}).profileDir, undefined)
 })
 
 /* --------------------------------------------------------- browser override */
@@ -201,4 +214,280 @@ test('findBrowserExecutable honors an explicit existing browserPath override', a
   // A non-existent override is ignored (falls through to detection / undefined).
   const missing = findBrowserExecutable({ browserPath: join(dir, 'does-not-exist.exe') })
   assert.ok(missing === undefined || typeof missing.path === 'string')
+})
+
+/* --------------------------------------------- quiet login (X/IG, no CDP) */
+
+/** Injectable fake spawn: records calls, returns EventEmitter "processes". */
+function makeFakeSpawn() {
+  const calls = []
+  const browsers = []
+  const impl = (command, args, options) => {
+    calls.push({ command, args, options })
+    if (/taskkill/iu.test(command)) {
+      return { unref() {}, once() {}, kill() {}, exitCode: 0, killed: true, pid: 0 }
+    }
+    const child = new EventEmitter()
+    child.pid = 999999
+    child.exitCode = null
+    child.killed = false
+    child.kill = () => {
+      child.killed = true
+      child.exitCode = 1
+      child.emit('exit', 1, null)
+    }
+    browsers.push(child)
+    return child
+  }
+  return { impl, calls, browsers }
+}
+
+/** A stub "browser executable" (existsSync must pass) in a scratch directory. */
+async function makeStubBrowser(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-quiet-login-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const exe = join(dir, 'stub-browser.exe')
+  await writeFile(exe, 'stub')
+  return { dir, exe }
+}
+
+/** Simulate the user closing the login window. */
+function closeWindow(fake) {
+  fake.browsers[0].exitCode = 0
+  fake.browsers[0].emit('exit', 0, null)
+}
+
+test('X/IG quiet start() launches without any CDP debugging flags and returns waiting immediately', async (t) => {
+  for (const platform of ['x', 'instagram']) {
+    const { dir, exe } = await makeStubBrowser(t)
+    const fake = makeFakeSpawn()
+    const profileDir = join(dir, 'profile')
+    const login = new SocialBrowserLogin(platform, { profileDir, browserPath: exe, spawn: fake.impl })
+    const started = await login.start()
+    assert.equal(started.ok, true)
+    assert.equal(started.status, 'waiting')
+    assert.equal(started.dialogOpened, true)
+    assert.equal(fake.browsers.length, 1)
+    const args = fake.calls[0].args
+    assert.ok(
+      args.every(
+        (arg) =>
+          !arg.startsWith('--remote-debugging-port') &&
+          !arg.startsWith('--remote-debugging-address') &&
+          !arg.startsWith('--remote-allow-origins'),
+      ),
+      'quiet login must not expose a CDP debugging endpoint',
+    )
+    assert.ok(args.every((arg) => !arg.startsWith('--app=')), 'a normal window is used instead of --app')
+    assert.ok(args.includes(`--user-data-dir=${resolve(profileDir)}`))
+    assert.ok(args.includes(platform === 'x' ? X_LOGIN_URL : INSTAGRAM_LOGIN_URL))
+    assert.match(started.message, /关闭窗口/u)
+    // No DevToolsActivePort / CDP handshake: while the window lives, poll waits.
+    const waiting = await login.poll()
+    assert.equal(waiting.ok, true)
+    assert.equal(waiting.status, 'waiting')
+    assert.equal(login.isActive(), true)
+    await login.cancel()
+  }
+})
+
+test('Douyin keeps the CDP flow: debugging flags, --app window and a temporary profile', async (t) => {
+  const { exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const login = new DedicatedWindowLogin('douyin', { browserPath: exe, spawn: fake.impl })
+  assert.equal(login.profileDir, undefined)
+  const pending = login.start()
+  const until = Date.now() + 5000
+  while (fake.browsers.length === 0 && Date.now() < until) {
+    await new Promise((done) => setTimeout(done, 20))
+  }
+  assert.equal(fake.browsers.length, 1)
+  const args = fake.calls[0].args
+  assert.ok(args.includes('--remote-debugging-port=0'))
+  assert.ok(args.includes('--remote-debugging-address=127.0.0.1'))
+  assert.ok(args.includes('--remote-allow-origins=*'))
+  assert.ok(args.includes(`--app=${DOUYIN_LOGIN_URL}`))
+  const userDataArg = args.find((arg) => arg.startsWith('--user-data-dir='))
+  assert.match(userDataArg, /dsh-douyin-login-/u)
+  await login.cancel()
+  const result = await pending
+  assert.equal(result.status, 'cancelled')
+})
+
+test('quiet poll(): window close + session cookie in profile → candidate; without → expired re-login', async (t) => {
+  const cases = [
+    {
+      platform: 'x',
+      sessionCookie: cookie({ name: 'auth_token', value: 'synthetic-tok', domain: '.x.com' }),
+      extra: cookie({ name: 'ct0', value: 'synthetic-csrf', domain: '.x.com' }),
+    },
+    {
+      platform: 'instagram',
+      sessionCookie: cookie({ name: 'sessionid', value: 'synthetic-sess', domain: '.instagram.com' }),
+      extra: cookie({ name: 'csrftoken', value: 'synthetic-ig-csrf', domain: '.instagram.com' }),
+    },
+  ]
+  for (const { platform, sessionCookie, extra } of cases) {
+    // Session cookie present in the profile → candidate with cookie/cookieNames.
+    {
+      const { dir, exe } = await makeStubBrowser(t)
+      const fake = makeFakeSpawn()
+      const profileDir = join(dir, 'profile')
+      let readDir
+      const login = new SocialBrowserLogin(platform, {
+        profileDir,
+        browserPath: exe,
+        spawn: fake.impl,
+        cookieReader: async (target) => {
+          readDir = target
+          return [sessionCookie, extra]
+        },
+      })
+      await login.start()
+      assert.equal((await login.poll()).status, 'waiting')
+      closeWindow(fake)
+      const result = await login.poll()
+      assert.equal(readDir, resolve(profileDir), 'cookies must be read from the login profile')
+      assert.equal(result.ok, true)
+      assert.equal(result.status, 'candidate')
+      assert.ok(result.cookieNames.includes(sessionCookie.name))
+      assert.ok(result.cookieNames.includes(extra.name))
+      assert.match(result.cookie, new RegExp(`${sessionCookie.name}=${sessionCookie.value}`, 'u'))
+      await login.complete() // after the window closed this is a safe no-op
+      assert.equal((await login.poll()).status, 'idle')
+    }
+    // No session cookie → expired with the re-login hint.
+    {
+      const { dir, exe } = await makeStubBrowser(t)
+      const fake = makeFakeSpawn()
+      const login = new SocialBrowserLogin(platform, {
+        profileDir: join(dir, 'profile'),
+        browserPath: exe,
+        spawn: fake.impl,
+        cookieReader: async () => [extra],
+      })
+      await login.start()
+      closeWindow(fake)
+      const result = await login.poll()
+      assert.equal(result.ok, false)
+      assert.equal(result.status, 'expired')
+      assert.equal(result.message, '未检测到登录态，请重新登录')
+    }
+  }
+})
+
+test('quiet poll(): an unreadable profile degrades to expired, never throws', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const login = new SocialBrowserLogin('x', {
+    profileDir: join(dir, 'profile'),
+    browserPath: exe,
+    spawn: fake.impl,
+    cookieReader: async () => {
+      throw new Error('EBUSY: cookie database locked')
+    },
+  })
+  await login.start()
+  closeWindow(fake)
+  const result = await login.poll()
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 'expired')
+  assert.equal(result.message, '未检测到登录态，请重新登录')
+})
+
+test('quiet login keeps the loginTimeoutMs budget while the window is open', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const login = new SocialBrowserLogin('x', {
+    profileDir: join(dir, 'profile'),
+    browserPath: exe,
+    spawn: fake.impl,
+    loginTimeoutMs: 40,
+  })
+  await login.start()
+  await new Promise((done) => setTimeout(done, 60))
+  const result = await login.poll()
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 'expired')
+  assert.match(result.message, /超时/u)
+  // The window is torn down on timeout (taskkill on Windows, kill elsewhere).
+  assert.ok(fake.calls.some((call) => /taskkill/iu.test(call.command)) || fake.browsers[0].killed)
+  assert.equal((await login.poll()).status, 'idle')
+})
+
+test('quiet poll(): a browser that failed to spawn reports the launch failure', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const login = new SocialBrowserLogin('instagram', {
+    profileDir: join(dir, 'profile'),
+    browserPath: exe,
+    spawn: fake.impl,
+  })
+  await login.start()
+  fake.browsers[0].emit('error', new Error('spawn ENOENT'))
+  const result = await login.poll()
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 'expired')
+  assert.match(result.message, /打开登录浏览器失败/u)
+})
+
+test('quiet cancel() closes the window but keeps the persistent profile directory', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const profileDir = join(dir, 'profile')
+  const login = new SocialBrowserLogin('x', { profileDir, browserPath: exe, spawn: fake.impl })
+  await login.start()
+  await writeFile(join(profileDir, 'marker.txt'), 'keep')
+  const cancelled = await login.cancel()
+  assert.equal(cancelled.ok, true)
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(existsSync(profileDir), true)
+  assert.equal(existsSync(join(profileDir, 'marker.txt')), true)
+  assert.equal((await login.poll()).status, 'idle')
+})
+
+test('quiet poll() reads a real v10 profile from disk after the window closes (full decryption chain)', async (t) => {
+  const { dir, exe } = await makeStubBrowser(t)
+  const fake = makeFakeSpawn()
+  const profileDir = join(dir, 'profile')
+  // Construct the dedicated-profile layout: Local State + Default\Network\Cookies.
+  await mkdir(join(profileDir, 'Default', 'Network'), { recursive: true })
+  const key = randomBytes(32)
+  const dpapiBlob = Buffer.from('fixture-dpapi-blob')
+  const raw = Buffer.concat([Buffer.from('DPAPI', 'latin1'), dpapiBlob])
+  await writeFile(join(profileDir, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: raw.toString('base64') } }))
+  const seal = (value, hostKey) => {
+    const nonce = randomBytes(12)
+    const prefix = createHash('sha256').update(hostKey, 'utf8').digest()
+    const cipher = createCipheriv('aes-256-gcm', key, nonce)
+    const encrypted = Buffer.concat([cipher.update(Buffer.concat([prefix, Buffer.from(value, 'utf8')])), cipher.final()])
+    return Buffer.concat([Buffer.from('v10', 'latin1'), nonce, encrypted, cipher.getAuthTag()])
+  }
+  const db = new DatabaseSync(join(profileDir, 'Default', 'Network', 'Cookies'))
+  db.exec('CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER)')
+  const insert = db.prepare('INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc) VALUES (?, ?, ?, ?, ?, ?)')
+  insert.run('.x.com', 'auth_token', '', seal('disk-synthetic-token', '.x.com'), '/', 0)
+  insert.run('.x.com', 'ct0', '', seal('disk-synthetic-csrf', '.x.com'), '/', 0)
+  insert.run('.instagram.com', 'sessionid', '', seal('disk-synthetic-ig', '.instagram.com'), '/', 0)
+  db.close()
+  const login = new SocialBrowserLogin('x', {
+    profileDir,
+    browserPath: exe,
+    spawn: fake.impl,
+    cookieReader: (target) =>
+      readChromiumCookies(target, {
+        unprotect: async (blob) => {
+          assert.deepEqual(blob, dpapiBlob)
+          return key
+        },
+      }),
+  })
+  await login.start()
+  closeWindow(fake)
+  const result = await login.poll()
+  assert.equal(result.ok, true)
+  assert.equal(result.status, 'candidate')
+  assert.match(result.cookie, /auth_token=disk-synthetic-token/u)
+  assert.match(result.cookie, /ct0=disk-synthetic-csrf/u)
+  assert.ok(!result.cookieNames.includes('sessionid'), 'IG cookies must not leak into the X candidate')
 })
