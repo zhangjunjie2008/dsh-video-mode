@@ -524,6 +524,11 @@ const DOWNLOAD_OUTPUT_SCHEMA = {
     url: { type: 'string' },
     requestedUrl: { type: 'string' },
     id: { type: 'string' },
+    files: { type: 'array', items: { type: 'string' } },
+    imageCount: { type: 'integer' },
+    title: { type: 'string' },
+    author: { type: 'string' },
+    notes: { type: 'array', items: { type: 'string' } },
   },
   required: ['ok', 'path', 'fileName', 'bytes', 'directory', 'quality', 'audioOnly', 'platform', 'url'],
 }
@@ -745,6 +750,7 @@ const DOWNLOAD_DESCRIPTION = [
   '仅下载视频或音频文件到用户设置的下载目录：不读取视频内容、不抽帧、不转写、不解析，也不写入视频库或知识库。',
   '使用时机：只要用户明确说“下载这个视频 / 只下载 / 帮我下载”，立即直接调用本工具，不要先调用 watch_video 或 probeOnly，也不要读取或询问标题、时长、简介、字幕、评论、画面、费用等任何内容——只调用 download_video 完成下载。只有用户只发来链接、尚未说明要解析还是下载时，才先用 watch_video({url, probeOnly:true}) 探测告知消耗，再让用户二选一：「解析视频」（消耗 token、写入视频库）或「只下载」（保存文件，不解析、不写入知识库）；用户选只下载后再调用本工具。用户要求解析/总结/整理教程时请用 watch_video，不要调用本工具。',
   '面向全平台通用下载：内置 yt-dlp 支持 1800+ 站点、YouTube、B 站、抖音、直链音视频与 m3u8/mpd 流；若某网站不被 yt-dlp 直接支持，工具内部会自动用无头浏览器嗅探页面真实加载的媒体流（带 Referer/Cookie 下载），全程在后端完成、不向你返回任何网页内容。抖音图文笔记与本地文件不需要/不支持本工具。默认下载最高 1080p 的 MP4 视频（含音频）；可选 360p/480p/720p/1080p/1440p/2160p/best，audioOnly=true 时仅提取音频并转为 MP3。',
+  '支持 X/Instagram 视频与图片匿名下载（需代理）。',
   '画质/水印/权限如实边界：quality 用 best 或 2160p 可尽量取源站最高可用画质，但受站点限制或账号权限影响，不保证每个网站都能拿到最高原画质；浏览器抓流兜底下载的是网页播放器当前播放的流，清晰度以当前播放流为准。部分平台链接可拿到无水印源，但如果播放器播的是带水印流、或水印已压在画面里，下载后仍带水印；不要向用户承诺“所有平台都原画质、都无水印”。不支持破解 DRM 加密内容（如部分会员影视/付费课程）。',
   '下载完成后只向用户报告已保存的路径、文件名和大小，然后停止。不要在下载后自动调用 watch_video、video_notes、read、ffprobe 或其他工具访问下载文件的内容——必须等用户在对话里再次明确回复要求解析该文件，才能用 watch_video 打开这个本地路径（到那时才会写入视频库）。',
 ].join('')
@@ -755,7 +761,7 @@ const DOWNLOAD_PARAMETERS = {
   properties: {
     url: {
       type: 'string',
-      description: '要下载的视频或音频页面链接、分享文案、BV 号等（youtube.com / youtu.be / bilibili / douyin / 直链）。本地文件已经在电脑上，不需要下载。',
+      description: '要下载的视频或音频页面链接、分享文案、BV 号等（youtube.com / youtu.be / bilibili / douyin / x.com / twitter.com / instagram.com / 直链；X/Instagram 需要代理）。本地文件已经在电脑上，不需要下载。',
     },
     quality: {
       type: 'string',
@@ -1261,6 +1267,12 @@ export function apply(ctx, config = {}) {
             `已下载（仅下载，未解析）：${value.path}\n` +
             `文件名：${value.fileName}（${downloadSizeText(value.bytes)}）\n` +
             `下载目录：${value.directory}\n` +
+            (Number.isInteger(value.imageCount) && value.imageCount > 0
+              ? `图片帖：共 ${value.imageCount} 张图片，已保存到下载目录（files 字段列出各文件路径）。\n`
+              : '') +
+            (Array.isArray(value.notes) && value.notes.length > 0
+              ? `${value.notes.map((note) => `· ${note}`).join('\n')}\n`
+              : '') +
             '没有读取或解析视频/音频内容，没有抽帧、转写，也没有写入视频库或知识库。\n' +
             '请只向用户报告已保存的路径、文件名和大小；除非用户在对话里明确回复要求解析，否则不要调用 watch_video、video_notes、read、ffprobe 或其他工具访问这个下载文件的内容。' +
             '也可以告诉用户：在「设置 → 视频模式 → 下载设置」点下载目录右侧的文件夹图标，会在当前选择的目录位置打开目录选择窗口，可以继续选择其它目录，也能在窗口里直接在文件管理器中打开当前目录。',
