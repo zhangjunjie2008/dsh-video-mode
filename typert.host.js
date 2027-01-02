@@ -64,7 +64,6 @@ export const REMOTE_METHODS = [
   makeDescriptor('douyinQrStart', [], 'Open a clean browser window showing Douyin\'s own login QR code.'),
   makeDescriptor('douyinQrPoll', [], 'Check the browser-assisted Douyin login and store verified session cookies.'),
   makeDescriptor('douyinQrCancel', [], 'Close the browser-assisted Douyin login window and discard its temporary profile.'),
-  makeDescriptor('douyinCookieSave', [{ name: 'cookie', codec: STRING, description: 'Douyin Cookie header value.' }], 'Validate and store a Douyin Cookie.'),
   makeDescriptor('douyinTest', [], 'Verify the stored Douyin Cookie.'),
   makeDescriptor('douyinLogout', [], 'Remove the stored Douyin Cookie.'),
   makeDescriptor('xLoginStart', [], 'Open a clean browser window showing X\'s own login page.'),

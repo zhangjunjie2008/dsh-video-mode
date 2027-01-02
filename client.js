@@ -27,7 +27,6 @@ window.__ModuleLoader__.load({
       ['douyinQrStart', []],
       ['douyinQrPoll', []],
       ['douyinQrCancel', []],
-      ['douyinCookieSave', [['cookie', 'string']]],
       ['douyinTest', []],
       ['douyinLogout', []],
       ['xLoginStart', []],
@@ -1060,7 +1059,7 @@ window.__ModuleLoader__.load({
       actionFailed: '操作失败',
       hostUnavailable: '视频模式设置接口未加载：请完整重启 DSH。',
       accountsTitle: '平台账号',
-      accountsDesc: '哔哩哔哩、抖音、X 与 Instagram 可在此登录，YouTube 与本地文件无需登录；X / Instagram 的公开内容无需登录，受限内容登录后才能下载。登录或导入 Cookie 后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
+      accountsDesc: '哔哩哔哩、抖音、X 与 Instagram 可在此登录，YouTube 与本地文件无需登录；X / Instagram 的公开内容无需登录，受限内容登录后才能下载。登录后，受限视频、字幕和图文更容易读取；凭据只保存在本机 DSH 凭据库中，设置页不会显示明文。',
       bilibili: '哔哩哔哩',
       douyin: '抖音',
       x: 'X (Twitter)',
@@ -1070,7 +1069,7 @@ window.__ModuleLoader__.load({
       loggedIn: '已登录',
       loggingIn: '登录中…',
       biliDesc: '扫码登录后可读取需要登录的字幕和部分受限内容。',
-      douyinDesc: '推荐用抖音 App 扫码登录；也可手动导入 Cookie。不保证绕过验证码、私密作品或已删除内容。',
+      douyinDesc: '推荐用抖音 App 扫码登录。不保证绕过验证码、私密作品或已删除内容。',
       xDesc: '在独立浏览器窗口里登录 X 后，可下载私密账号、年龄限制、登录墙等需要登录的内容；公开内容无需登录，代理仍需自行配置。',
       igDesc: '在独立浏览器窗口里登录 Instagram 后，可下载需要登录的内容；公开内容无需登录，代理仍需自行配置。',
       socialLogin: '登录',
@@ -1109,16 +1108,9 @@ window.__ModuleLoader__.load({
       douyinQrCancelled: '已取消抖音扫码',
       douyinQrSuccess: '抖音扫码登录成功',
       douyinQrBrowserHint: '会打开一个独立的 Edge 扫码窗口，二维码在窗口里显示。登录完成后会自动保存 Cookie 并关闭临时窗口；二维码加载可能需要几秒。若窗口要求二次验证，请按提示完成。',
-      douyinCookieLabel: '抖音 Cookie',
-      douyinCookiePlaceholder: '粘贴抖音 Cookie（单行，可带 Cookie: 前缀）',
-      douyinHint: '手动导入（备用）：在浏览器登录抖音后，从开发者工具的网络请求头复制完整 Cookie；必须包含 sessionid。',
-      douyinSave: '保存并验证',
-      douyinUpdate: '更新 Cookie',
-      clearCookie: '清除 Cookie',
       biliLoggedOut: '已退出 B 站登录',
       douyinCleared: '已清除抖音 Cookie',
       biliLoginSuccess: 'B 站登录成功',
-      cookieSaved: 'Cookie 已保存',
       biliVerified: 'B 站连接正常',
       douyinVerified: '抖音 Cookie 可用',
       notLoggedIn: '还没有登录',
@@ -1345,7 +1337,7 @@ window.__ModuleLoader__.load({
       actionFailed: 'Action failed',
       hostUnavailable: 'The video mode settings endpoint is not loaded. Fully restart DSH.',
       accountsTitle: 'Platform accounts',
-      accountsDesc: 'Sign in to Bilibili, Douyin, X, and Instagram here; YouTube and local files need no sign-in. Public X / Instagram content downloads without an account, restricted content only after signing in. Signing in or importing cookies helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
+      accountsDesc: 'Sign in to Bilibili, Douyin, X, and Instagram here; YouTube and local files need no sign-in. Public X / Instagram content downloads without an account, restricted content only after signing in. Signing in helps read restricted videos, subtitles, and image posts. Credentials stay in the local DSH credential store and are never shown in plain text here.',
       bilibili: 'Bilibili',
       douyin: 'Douyin',
       x: 'X (Twitter)',
@@ -1355,7 +1347,7 @@ window.__ModuleLoader__.load({
       loggedIn: 'Signed in',
       loggingIn: 'Signing in…',
       biliDesc: 'Scan to sign in for subtitles and some restricted content that require an account.',
-      douyinDesc: 'Recommended: scan with the Douyin app, or import a browser Cookie manually. This does not bypass captchas, private posts, or deleted posts.',
+      douyinDesc: 'Recommended: scan with the Douyin app. This does not bypass captchas, private posts, or deleted posts.',
       xDesc: 'Sign in to X in a separate browser window to download content that requires an account (private accounts, age limits, login walls). Public content needs no sign-in; the proxy is still up to you.',
       igDesc: 'Sign in to Instagram in a separate browser window to download content that requires an account. Public content needs no sign-in; the proxy is still up to you.',
       socialLogin: 'Sign in',
@@ -1394,16 +1386,9 @@ window.__ModuleLoader__.load({
       douyinQrCancelled: 'Douyin scan cancelled',
       douyinQrSuccess: 'Signed in to Douyin',
       douyinQrBrowserHint: 'A separate Edge window opens with Douyin’s own QR code. After sign-in, the Cookie is saved automatically and the temporary window closes. The QR code can take a few seconds to appear. If the window requests additional verification, follow its instructions.',
-      douyinCookieLabel: 'Douyin Cookie',
-      douyinCookiePlaceholder: 'Paste the Douyin Cookie (one line, optionally prefixed with Cookie:)',
-      douyinHint: 'Manual fallback: after signing in on the Douyin website, copy the full Cookie header from the browser network tools. It must include sessionid.',
-      douyinSave: 'Save and verify',
-      douyinUpdate: 'Update Cookie',
-      clearCookie: 'Clear Cookie',
       biliLoggedOut: 'Signed out of Bilibili',
       douyinCleared: 'Douyin Cookie cleared',
       biliLoginSuccess: 'Signed in to Bilibili',
-      cookieSaved: 'Cookie saved',
       biliVerified: 'Bilibili connection is working',
       douyinVerified: 'Douyin Cookie is usable',
       notLoggedIn: 'Not signed in',
@@ -1664,7 +1649,6 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [qr, setQr] = useState(null)
       const [douyinQr, setDouyinQr] = useState(null)
-      const [cookieDraft, setCookieDraft] = useState('')
       const [diagnoseUrl, setDiagnoseUrl] = useState('')
       const [diagnoseResult, setDiagnoseResult] = useState(null)
       const [diagnoseBusy, setDiagnoseBusy] = useState(false)
@@ -2205,32 +2189,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function saveDouyin() {
-        if (busy !== '') return
-        setError('')
-        setWarning('')
-        setBusy('douyin-save')
-        try {
-          const result = await api.douyinCookieSave(cookieDraft)
-          if (!aliveRef.current) return
-          if (!result || result.ok === false) {
-            setError(result?.message ?? t('actionFailed'))
-            return
-          }
-          setCookieDraft('')
-          if (result.verified === false) {
-            setWarning(result.message ?? t('actionFailed'))
-          } else {
-            flash(t('cookieSaved'))
-          }
-          await load(false)
-        } catch (problem) {
-          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
-        } finally {
-          if (aliveRef.current) setBusy('')
-        }
-      }
-
       async function testDouyin() {
         if (busy !== '') return
         setError('')
@@ -2647,8 +2605,8 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dsh-vm-account' },
           h('div', { className: 'dsh-vm-account-head' },
             h('h4', { className: 'dsh-vm-account-title' }, t('douyin')),
-            h(SettingsBadge, { tone: account.configured ? 'ok' : undefined },
-              account.configured ? t('configured') : t('notConfigured'))),
+            h(SettingsBadge, { tone: qrActive ? 'warn' : account.configured ? 'ok' : undefined },
+              qrActive ? t('loggingIn') : account.configured ? t('configured') : t('notConfigured'))),
           h('p', { className: 'dsh-vm-account-desc' }, t('douyinDesc')),
           account.configured
             ? h('div', { className: 'dsh-vm-account-meta' },
@@ -2670,7 +2628,8 @@ window.__ModuleLoader__.load({
                   busy: busy === 'douyin-qr-cancel',
                   disabled: busy !== '',
                   onClick: () => void cancelDouyinQrLogin(),
-                }, t('douyinQrCancel'))))
+                }, t('douyinQrCancel'))),
+              h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')))
             : h(React.Fragment, null,
               h('div', { className: 'dsh-vm-account-actions' },
                 h(SettingsButton, {
@@ -2680,42 +2639,21 @@ window.__ModuleLoader__.load({
                   onClick: () => void startDouyinQrLogin(),
                 }, account.configured ? t('douyinQrRelogin') : t('douyinQrLogin'))),
               h('div', { className: 'dsh-vm-account-body' },
-                h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')),
-                h('div', { className: 'dsh-vm-stack' },
-                  h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-douyin-cookie' }, t('douyinCookieLabel')),
-                  h('input', {
-                    id: 'dsh-vm-douyin-cookie',
-                    type: 'password',
-                    className: 'dsh-vm-input',
-                    autoComplete: 'off',
-                    spellCheck: false,
-                    placeholder: t('douyinCookiePlaceholder'),
-                    value: cookieDraft,
-                    onChange: (event) => setCookieDraft(event.target.value),
-                  }),
-                  h('p', { className: 'dsh-vm-hint' }, t('douyinHint')))),
-              h('div', { className: 'dsh-vm-account-actions dsh-vm-account-actions-bottom' },
-                h(SettingsButton, {
-                  variant: 'primary',
-                  busy: busy === 'douyin-save',
-                  disabled: busy !== '' || cookieDraft.trim() === '',
-                  onClick: () => void saveDouyin(),
-                }, account.configured ? t('douyinUpdate') : t('douyinSave')),
-                account.configured
-                  ? h(SettingsButton, {
-                    busy: busy === 'douyin-test',
-                    disabled: busy !== '',
-                    onClick: () => void testDouyin(),
-                  }, t('testConnection'))
-                  : null,
-                account.configured
-                  ? h(SettingsButton, {
-                    variant: 'ghost',
-                    busy: busy === 'douyin-logout',
-                    disabled: busy !== '',
-                    onClick: () => void logoutDouyin(),
-                  }, t('clearCookie'))
-                  : null)))
+                h('p', { className: 'dsh-vm-hint' }, t('douyinQrBrowserHint')))),
+          account.configured
+            ? h('div', { className: 'dsh-vm-account-actions dsh-vm-account-actions-bottom' },
+              h(SettingsButton, {
+                busy: busy === 'douyin-test',
+                disabled: busy !== '',
+                onClick: () => void testDouyin(),
+              }, t('testConnection')),
+              h(SettingsButton, {
+                variant: 'ghost',
+                busy: busy === 'douyin-logout',
+                disabled: busy !== '',
+                onClick: () => void logoutDouyin(),
+              }, t('logout')))
+            : null)
       }
 
       /**

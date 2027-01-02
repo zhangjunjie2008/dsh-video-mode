@@ -659,36 +659,6 @@ export function apply(ctx, config = {}) {
       return douyinBrowserLogin.cancel()
     },
 
-    async douyinCookieSave(cookie) {
-      await douyinBrowserLogin.cancel()
-      resetDouyinCandidate()
-      let normalized
-      try {
-        normalized = validateDouyinCookie(cookie)
-      } catch (error) {
-        return { ok: false, message: String(error?.message ?? error) }
-      }
-      const verification = await fetchDouyinAccount(normalized.cookie)
-      try {
-        await rememberDouyin(
-          verification.ok ? verification.account : undefined,
-          normalized.cookie,
-          normalized.cookieNames,
-        )
-      } catch (error) {
-        return { ok: false, message: `保存抖音 Cookie 失败：${String(error?.message ?? error)}` }
-      }
-      return {
-        ok: true,
-        verified: verification.ok,
-        message: verification.ok
-          ? 'Cookie 已保存并验证登录'
-          : `Cookie 已保存，但未能验证登录状态：${verification.message}`,
-        account: verification.ok ? verification.account : null,
-        cookieFields: normalized.cookieNames.length,
-      }
-    },
-
     async douyinTest() {
       const record = await readRecord(credentials, DOUYIN_CREDENTIAL)
       const payload = recordPayload(record)

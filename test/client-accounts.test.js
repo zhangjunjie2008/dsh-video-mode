@@ -168,7 +168,7 @@ function createApi(overrides = {}) {
     return typeof handler === 'function' ? handler(...args) : Promise.resolve({ ok: true })
   }
   const api = {}
-  for (const method of ['snapshot', 'bilibiliQrStart', 'bilibiliQrPoll', 'bilibiliTest', 'bilibiliLogout', 'douyinQrStart', 'douyinQrPoll', 'douyinQrCancel', 'douyinCookieSave', 'douyinTest', 'douyinLogout', 'xLoginStart', 'xLoginPoll', 'xLoginCancel', 'xTest', 'xLogout', 'igLoginStart', 'igLoginPoll', 'igLoginCancel', 'igTest', 'igLogout', 'updateSettings', 'diagnoseLink', 'clearCache', 'exportNotes', 'listDirectory', 'openInFileManager', 'desktopTest', 'setAsrProvider', 'migrateLibrary']) {
+  for (const method of ['snapshot', 'bilibiliQrStart', 'bilibiliQrPoll', 'bilibiliTest', 'bilibiliLogout', 'douyinQrStart', 'douyinQrPoll', 'douyinQrCancel', 'douyinTest', 'douyinLogout', 'xLoginStart', 'xLoginPoll', 'xLoginCancel', 'xTest', 'xLogout', 'igLoginStart', 'igLoginPoll', 'igLoginCancel', 'igTest', 'igLogout', 'updateSettings', 'diagnoseLink', 'clearCache', 'exportNotes', 'listDirectory', 'openInFileManager', 'desktopTest', 'setAsrProvider', 'migrateLibrary']) {
     api[method] = record(method)
   }
   return { api, calls }
