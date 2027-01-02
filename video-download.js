@@ -339,10 +339,20 @@ async function downloadSocialMedia({
   ffmpegPath,
   timeoutMs,
   cookieHeader,
+  deps = {},
 }) {
-  const proxy = resolveYoutubeProxy()
+  // Optional injected implementations for offline tests (same pattern as
+  // social-images' fetchImpl); production uses the real imported functions.
+  const resolveProxyFn = deps.resolveYoutubeProxy ?? resolveYoutubeProxy
+  const prepareDirFn = deps.prepareDownloadDirectory ?? prepareDownloadDirectory
+  const classifyFn = deps.isSocialImagePost ?? isSocialImagePost
+  const downloadImagesFn = deps.downloadSocialImages ?? downloadSocialImages
+  const ytDlpJsonFn = deps.ytDlpJson ?? ytDlpJson
+  const downloadMediaFn = deps.downloadMediaWithYtDlp ?? downloadMediaWithYtDlp
+
+  const proxy = resolveProxyFn()
   if (!proxy) throw new Error(SOCIAL_PROXY_REQUIRED_MESSAGE)
-  const directory = await prepareDownloadDirectory(downloadDir)
+  const directory = await prepareDirFn(downloadDir)
   const wrap = (result) => ({
     ...result,
     platform: socialPlatform,
@@ -352,20 +362,22 @@ async function downloadSocialMedia({
   })
   const downloadImages = async () => {
     if (audioOnly) throw new Error('这是 X/Instagram 图片帖，没有音频可下载；请改用普通下载获取图片。')
-    const images = await downloadSocialImages(target.url, { downloadDir: directory, proxy, quality, signal, cookieHeader })
+    const images = await downloadImagesFn(target.url, { downloadDir: directory, proxy, quality, signal, cookieHeader })
     return wrap(await socialImageDownloadResult(images, directory, quality))
   }
 
-  const kind = await isSocialImagePost(target.url, { proxy, signal, cookieHeader })
+  const kind = await classifyFn(target.url, { proxy, signal, cookieHeader })
   if (kind === 'x-image' || kind === 'instagram-image') return downloadImages()
 
   // Video (or unknown): let the bundled yt-dlp extract. One -J call gives
   // formats for the portrait-aware quality mapping, title/uploader metadata,
-  // and a definitive "images only" signal for the fallback. A stored login
-  // cookie (when present) is attached via the Netscape --cookies path.
+  // and a definitive "images only" signal for the fallback. The stored login
+  // cookie (when present) is attached to this pre-probe too, so restricted
+  // (private / age-gated / login-walled) videos are not rejected here before
+  // ever reaching the cookie-bearing download below.
   let details
   try {
-    details = await ytDlpJson(target.url, { proxy, signal })
+    details = await ytDlpJsonFn(target.url, { proxy, signal, platform: socialPlatform, cookieHeader })
   } catch (error) {
     if (isImageOnlyYtDlpError(error)) return downloadImages()
     throw error
@@ -373,7 +385,7 @@ async function downloadSocialMedia({
   const mappedQuality = audioOnly ? quality : mapSocialQualityForOrientation(details?.formats, quality)
   let result
   try {
-    result = await downloadMediaWithYtDlp(target.url, {
+    result = await downloadMediaFn(target.url, {
       downloadDir: directory,
       quality: mappedQuality,
       audioOnly,
@@ -415,6 +427,7 @@ export async function downloadVideoMedia({
   timeoutMs,
   enableSniffFallback = true,
   sniffTimeoutMs = 25000,
+  deps = {},
 } = {}) {
   if (typeof url !== 'string' || url.trim() === '') throw new Error('请提供要下载的视频或音频链接')
   const target = await resolveTarget(url, signal)
@@ -447,6 +460,7 @@ export async function downloadVideoMedia({
       ffmpegPath,
       timeoutMs,
       cookieHeader: typeof socialCookieHeader === 'string' && socialCookieHeader.trim() !== '' ? socialCookieHeader : undefined,
+      deps,
     })
   }
 

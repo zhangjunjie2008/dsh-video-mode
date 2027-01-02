@@ -511,66 +511,91 @@ async function runYtDlpManaged(runner, runnerArgs, {
   }
 }
 
-/** Run `yt-dlp -J` for one video and parse its JSON. */
-export function ytDlpJson(url, { proxy, signal, timeoutMs = YTDLP_TIMEOUT_MS } = {}) {
+/**
+ * Run `yt-dlp -J` for one video and parse its JSON.
+ *
+ * When a login cookie is supplied (platform + cookieHeader), it is written to a
+ * Netscape temp file and passed via --cookies — the same mechanism the download
+ * path uses — so metadata pre-probes of restricted (private / age-gated /
+ * login-walled) videos succeed with the user's own login state instead of being
+ * rejected anonymously. Without a cookie the call is unchanged (anonymous).
+ * `runYtDlpImpl` is an optional injected runner for offline tests.
+ */
+export async function ytDlpJson(url, {
+  proxy,
+  signal,
+  timeoutMs = YTDLP_TIMEOUT_MS,
+  platform,
+  cookieHeader,
+  runYtDlpImpl,
+} = {}) {
   const ytdlp = resolveYtDlp()
-  if (!ytdlp.available) return Promise.reject(new Error('没有找到 yt-dlp'))
-  const args = [
-    '-J',
-    '--ignore-config',
-    '--encoding',
-    'utf-8',
-    '--no-playlist',
-    '--no-warnings',
-    '--no-progress',
-    '--skip-download',
-    '--socket-timeout',
-    '20',
-    ...(proxy === undefined || proxy === '' ? [] : ['--proxy', proxy]),
-    '--',
-    url,
-  ]
-  const runner = ytdlp.pythonLauncher ?? ytdlp.command
-  const runnerArgs = ytdlp.pythonLauncher === undefined ? args : [ytdlp.command, ...args]
-  return runYtDlpManaged(runner, runnerArgs, {
-    timeoutMs,
-    signal,
-    maxBuffer: YTDLP_MAX_BUFFER,
-    formatError: (error, errText) => {
-          const lastLine = errText
-            .split(/\r?\n/u)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .at(-1)
-          const message =
-            error.name === 'AbortError' || error.killed
-              ? error.code === 'ETIMEDOUT' || /timed? ?out/iu.test(error.message ?? '')
-                ? `yt-dlp 运行超时（${Math.round(timeoutMs / 1000)} 秒）`
-                : 'yt-dlp 已取消'
-              : lastLine || truncate(error.message, 200)
-      return new Error(mapYtDlpCookieError(message))
-    },
-  }).then(({ stdout, stderr }) => new Promise((resolve, reject) => {
-        const errText = String(stderr ?? '')
-        const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '')
-        let parsed
-        try {
-          parsed = JSON.parse(text)
-        } catch {
-          const start = text.indexOf('{')
-          if (start < 0) {
-            reject(new Error(`yt-dlp 没有输出可解析的 JSON：${truncate(text || errText, 200)}`))
-            return
-          }
-          try {
-            parsed = JSON.parse(text.slice(start))
-          } catch (parseError) {
-            reject(new Error(`yt-dlp JSON 解析失败：${parseError.message}`))
-            return
-          }
-        }
-        resolve(parsed)
-  }))
+  if (!ytdlp.available) throw new Error('没有找到 yt-dlp')
+  let cookieDir
+  try {
+    let cookieFile
+    const cookieText = cookieHeaderToNetscape(platform, cookieHeader)
+    if (cookieText !== undefined) {
+      cookieDir = await mkdtemp(join(tmpdir(), 'dsh-vm-cookie-'))
+      cookieFile = join(cookieDir, 'cookies.txt')
+      await writeFile(cookieFile, cookieText, { encoding: 'utf8', mode: 0o600 })
+    }
+    const args = [
+      '-J',
+      '--ignore-config',
+      '--encoding',
+      'utf-8',
+      '--no-playlist',
+      '--no-warnings',
+      '--no-progress',
+      '--skip-download',
+      '--socket-timeout',
+      '20',
+      ...(proxy === undefined || proxy === '' ? [] : ['--proxy', proxy]),
+      ...(cookieFile === undefined ? [] : ['--cookies', cookieFile]),
+      '--',
+      url,
+    ]
+    const runner = ytdlp.pythonLauncher ?? ytdlp.command
+    const runnerArgs = ytdlp.pythonLauncher === undefined ? args : [ytdlp.command, ...args]
+    const run = typeof runYtDlpImpl === 'function' ? runYtDlpImpl : runYtDlpManaged
+    const { stdout, stderr } = await run(runner, runnerArgs, {
+      timeoutMs,
+      signal,
+      maxBuffer: YTDLP_MAX_BUFFER,
+      formatError: (error, errText) => {
+        const lastLine = errText
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .at(-1)
+        const message =
+          error.name === 'AbortError' || error.killed
+            ? error.code === 'ETIMEDOUT' || /timed? ?out/iu.test(error.message ?? '')
+              ? `yt-dlp 运行超时（${Math.round(timeoutMs / 1000)} 秒）`
+              : 'yt-dlp 已取消'
+            : lastLine || truncate(error.message, 200)
+        return new Error(mapYtDlpCookieError(message))
+      },
+    })
+    const errText = String(stderr ?? '')
+    const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? '')
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      const start = text.indexOf('{')
+      if (start < 0) throw new Error(`yt-dlp 没有输出可解析的 JSON：${truncate(text || errText, 200)}`)
+      try {
+        parsed = JSON.parse(text.slice(start))
+      } catch (parseError) {
+        throw new Error(`yt-dlp JSON 解析失败：${parseError.message}`)
+      }
+    }
+    return parsed
+  } finally {
+    if (cookieDir !== undefined) await rm(cookieDir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 /* -------------------------------------------------------------- yt-dlp shape */
