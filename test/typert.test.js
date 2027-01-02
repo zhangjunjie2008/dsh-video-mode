@@ -4,6 +4,6 @@ import { TYPERT } from '../typert.host.js'
 
 test('the Typert manifest uses the public package identity', () => {
   assert.equal(TYPERT.package, 'dsh-video-mode')
-  assert.equal(TYPERT.invocations.length, 20)
+  assert.equal(TYPERT.invocations.length, 30)
   assert.ok(TYPERT.invocations.every((item) => item.id.startsWith('dsh-video-mode#videoMode/')))
 })
