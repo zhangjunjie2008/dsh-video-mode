@@ -42,10 +42,15 @@ globalThis.Element = FakeElement
 test('the client module uses the public package identity', () => {
   assert.equal(globalThis.__videoModeDefinition.id, 'dsh-video-mode')
   const descriptors = plugin.__test.remoteDescriptors()
-  assert.equal(descriptors.length, 20)
+  assert.equal(descriptors.length, 30)
   assert.ok(descriptors.every((item) => item.id.startsWith('dsh-video-mode#videoMode/')))
   assert.ok(descriptors.some((item) => item.method === 'listDirectory'))
   assert.ok(descriptors.some((item) => item.method === 'openInFileManager'))
+  for (const method of ['xLoginStart', 'xLoginPoll', 'xLoginCancel', 'xTest', 'xLogout', 'igLoginStart', 'igLoginPoll', 'igLoginCancel', 'igTest', 'igLogout']) {
+    const descriptor = descriptors.find((item) => item.method === method)
+    assert.ok(descriptor, `${method} is mounted`)
+    assert.equal(descriptor.parameters.length, 0, `${method} takes no arguments`)
+  }
   assert.ok(plugin.inject.includes('uiWorkspace'))
 })
 
