@@ -145,9 +145,14 @@ const plugin = globalThis.__videoModeAccountDefinition.factory((name) => {
 })
 const { socialAccountView, VideoSettingsSection } = plugin.__test
 
-function snapshotWith(accounts = {}) {
+function snapshotWith(accounts = {}, settings = {}) {
   return {
-    settings: { parseLevel: 'auto', framesPerBatch: 12, density: 'auto', transcribeMode: 'auto', comments: false, danmaku: false, downloadDir: 'D:\\downloads' },
+    settings: {
+      parseLevel: 'auto', framesPerBatch: 12, density: 'auto', transcribeMode: 'auto',
+      comments: false, danmaku: false, downloadDir: 'D:\\downloads',
+      loginBrowser: 'edge', loginProfileDir: 'D:\\default-profile',
+      ...settings,
+    },
     accounts: {
       bilibili: { configured: false, account: { name: '', uid: '' }, cookieFields: 0, updatedAt: '' },
       douyin: { configured: false, account: { name: '', uid: '' }, cookieFields: 0, updatedAt: '' },
@@ -344,4 +349,64 @@ test('the settings page reports a failed login start and cancels login windows o
   assert.ok(unmountNames.includes('xLoginCancel'))
   assert.ok(unmountNames.includes('igLoginCancel'))
   assert.ok(unmountNames.includes('douyinQrCancel'))
+})
+
+test('the login window card edits loginBrowser and loginProfileDir through updateSettings', async () => {
+  const defaultProfileDir = 'C:\\Users\\demo\\AppData\\Local\\dsh-video-mode\\login-profile'
+  let currentSettings = {
+    parseLevel: 'auto', framesPerBatch: 12, density: 'auto', transcribeMode: 'auto',
+    comments: false, danmaku: false, downloadDir: 'D:\\downloads',
+    loginBrowser: 'chrome', loginProfileDir: 'D:\\profiles\\x',
+  }
+  const baseSnapshot = snapshotWith({}, currentSettings)
+  const patches = []
+  const { api } = createApi({
+    snapshot: () => Promise.resolve({ ...baseSnapshot, settings: currentSettings }),
+    updateSettings: (patch) => {
+      patches.push(patch)
+      currentSettings = { ...currentSettings, ...patch }
+      if (currentSettings.loginProfileDir === '' || currentSettings.loginProfileDir === null) {
+        currentSettings = { ...currentSettings, loginProfileDir: defaultProfileDir }
+      }
+      return Promise.resolve(currentSettings)
+    },
+  })
+  const view = mountSettings(React, plugin, api)
+  await view.instance.settle()
+
+  const select = view.dom().find((node) => node.type === 'select' && node.props['aria-label'] === '登录窗口浏览器')
+  assert.ok(select, 'the login window browser dropdown is rendered')
+  assert.equal(select.props.value, 'chrome')
+  const optionLabels = nodes(React, select).filter((node) => node.type === 'option').map((node) => text(node))
+  assert.deepEqual(optionLabels, ['Microsoft Edge', 'Google Chrome'])
+
+  select.props.onChange({ target: { value: 'edge' } })
+  await view.instance.settle()
+  assert.deepEqual(patches.at(-1), { loginBrowser: 'edge' })
+
+  const inputFinder = () => view.dom().find((node) => node.type === 'input' && node.props.id === 'dsh-vm-login-profile-dir')
+  let input = inputFinder()
+  assert.ok(input, 'the login profile directory input is rendered')
+  assert.equal(input.props.value, 'D:\\profiles\\x')
+  assert.ok(text(view.dom().find((node) => node.props?.className === 'dsh-vm-hint' && text(node).includes('留空 = 使用默认持久目录'))))
+
+  input.props.onChange({ target: { value: 'D:\\profiles\\custom' } })
+  await view.instance.settle()
+  const saveFinder = () => view.dom().find((node) => node.type === 'button' && text(node) === '保存 profile 目录')
+  assert.equal(saveFinder().props.disabled, false)
+  await saveFinder().props.onClick()
+  await view.instance.settle()
+  assert.deepEqual(patches.at(-1), { loginProfileDir: 'D:\\profiles\\custom' })
+  assert.equal(inputFinder().props.value, 'D:\\profiles\\custom')
+
+  // Leaving the field empty saves '' so the Host falls back to the default persistent directory.
+  input = inputFinder()
+  input.props.onChange({ target: { value: '' } })
+  await view.instance.settle()
+  await saveFinder().props.onClick()
+  await view.instance.settle()
+  assert.deepEqual(patches.at(-1), { loginProfileDir: '' })
+  assert.equal(inputFinder().props.value, defaultProfileDir)
+  assert.ok(view.dom().some((node) => node.props?.className === 'dsh-vm-banner ok' && text(node).includes('登录 profile 目录已更新')))
+  view.instance.unmount()
 })

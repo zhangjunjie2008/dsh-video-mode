@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, parse, relative, resolve } from 'node:path'
+import { isAbsolute, join, parse, posix, relative, resolve, win32 } from 'node:path'
 import { DEFAULT_DOWNLOAD_DIR, DEFAULT_LIBRARY_ROOT, normalizeDownloadDir, normalizeLibraryDir } from './library-dir.js'
 import {
   DEFAULT_MODEL_PRICING_PRESET,
@@ -16,6 +16,42 @@ import {
 
 export const SETTINGS_DIR = join(homedir(), '.dsh', 'video-mode')
 export const SETTINGS_FILE = join(SETTINGS_DIR, 'settings.json')
+
+function nonEmpty(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+/**
+ * Derive the default persistent browser profile directory for the X /
+ * Instagram login window. It lives under the user's application data folder
+ * so the login survives across runs (a brand new profile on every sign-in is
+ * what triggers X's "temporarily limited" risk control).
+ *
+ * - Windows: %LOCALAPPDATA%\dsh-video-mode\login-profile (APPDATA fallback)
+ * - macOS: ~/Library/Application Support/dsh-video-mode/login-profile
+ * - Linux / others: $XDG_CONFIG_HOME/dsh-video-mode/login-profile
+ *   or ~/.config/dsh-video-mode/login-profile
+ *
+ * Exported with injectable platform/env/home so tests can cover every OS.
+ */
+export function defaultLoginProfileDir(platform = process.platform, env = process.env, home = homedir()) {
+  if (platform === 'win32') {
+    const base =
+      nonEmpty(env.LOCALAPPDATA) ??
+      nonEmpty(env.APPDATA) ??
+      win32.join(home, 'AppData', 'Local')
+    return win32.join(base, 'dsh-video-mode', 'login-profile')
+  }
+  if (platform === 'darwin') {
+    return posix.join(home, 'Library', 'Application Support', 'dsh-video-mode', 'login-profile')
+  }
+  const xdg = nonEmpty(env.XDG_CONFIG_HOME)
+  const base = xdg !== undefined && posix.isAbsolute(xdg) ? xdg : posix.join(home, '.config')
+  return posix.join(base, 'dsh-video-mode', 'login-profile')
+}
+
+/** Default persistent login profile directory for the current user/platform. */
+export const DEFAULT_LOGIN_PROFILE_DIR = defaultLoginProfileDir()
 
 export const DEFAULT_SETTINGS = Object.freeze({
   framesPerBatch: 12,
@@ -33,7 +69,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   libraryDir: DEFAULT_LIBRARY_ROOT,
   downloadDir: DEFAULT_DOWNLOAD_DIR,
   loginBrowser: 'edge',
-  loginProfileDir: null,
+  loginProfileDir: DEFAULT_LOGIN_PROFILE_DIR,
 })
 
 const FRAME_CHOICES = new Set([8, 12, 16])
@@ -128,16 +164,18 @@ export function normalizeSettings(value) {
     }
   }
   if (LOGIN_BROWSER_CHOICES.has(source.loginBrowser)) settings.loginBrowser = source.loginBrowser
+  // null / undefined / blank all mean "use the default persistent directory"
+  // (never a throwaway temporary profile, which X treats as a brand new device).
   if (source.loginProfileDir === null || source.loginProfileDir === undefined) {
-    settings.loginProfileDir = null
+    settings.loginProfileDir = DEFAULT_LOGIN_PROFILE_DIR
   } else if (typeof source.loginProfileDir === 'string') {
     if (source.loginProfileDir.trim() === '') {
-      settings.loginProfileDir = null
+      settings.loginProfileDir = DEFAULT_LOGIN_PROFILE_DIR
     } else {
       try {
         settings.loginProfileDir = normalizeLoginProfileDir(source.loginProfileDir)
       } catch {
-        /* an unsafe or unavailable profile directory falls back to a temporary one */
+        /* an unsafe or unavailable profile directory falls back to the default persistent one */
       }
     }
   }

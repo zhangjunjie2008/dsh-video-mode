@@ -2,9 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, parse } from 'node:path'
+import { dirname, isAbsolute, join, parse, posix, win32 } from 'node:path'
 import {
+  DEFAULT_LOGIN_PROFILE_DIR,
   DEFAULT_SETTINGS,
+  defaultLoginProfileDir,
   normalizeLoginProfileDir,
   normalizeSettings,
   validateSettingsPatch,
@@ -114,19 +116,27 @@ test('login window browser defaults to edge and accepts edge or chrome', () => {
   assert.throws(() => validateSettingsPatch({ loginBrowser: null }), /edge 或 chrome/u)
 })
 
-test('persistent login profile directory is optional and follows directory safety rules', async (t) => {
+test('login profile directory defaults to a persistent directory and follows directory safety rules', async (t) => {
   const base = await mkdtemp(join(tmpdir(), 'dsh-vm-settings-'))
   t.after(() => rm(base, { recursive: true, force: true }))
   const profileDir = join(base, 'browser-profile')
 
-  assert.equal(DEFAULT_SETTINGS.loginProfileDir, null)
-  assert.equal(normalizeSettings({}).loginProfileDir, null)
+  // The default is a real persistent directory, never null / a temporary profile.
+  assert.equal(DEFAULT_SETTINGS.loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.notEqual(DEFAULT_LOGIN_PROFILE_DIR, null)
+  assert.equal(isAbsolute(DEFAULT_LOGIN_PROFILE_DIR), true)
+  assert.match(DEFAULT_LOGIN_PROFILE_DIR, /dsh-video-mode[\\/]login-profile$/u)
+  assert.equal(normalizeLoginProfileDir(DEFAULT_LOGIN_PROFILE_DIR), DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({}).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
   assert.equal(normalizeSettings({ loginProfileDir: profileDir }).loginProfileDir, profileDir)
   assert.equal(normalizeSettings({ loginProfileDir: `"${profileDir}"` }).loginProfileDir, profileDir)
-  assert.equal(normalizeSettings({ loginProfileDir: null }).loginProfileDir, null)
-  assert.equal(normalizeSettings({ loginProfileDir: '' }).loginProfileDir, null)
-  assert.equal(normalizeSettings({ loginProfileDir: 'relative/profile' }).loginProfileDir, null)
-  assert.equal(normalizeSettings({ loginProfileDir: parse(homedir()).root }).loginProfileDir, null)
+  assert.equal(normalizeSettings({ loginProfileDir: null }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({ loginProfileDir: undefined }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({ loginProfileDir: '' }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({ loginProfileDir: '   ' }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({ loginProfileDir: 'relative/profile' }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({ loginProfileDir: parse(homedir()).root }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
+  assert.equal(normalizeSettings({ loginProfileDir: 123 }).loginProfileDir, DEFAULT_LOGIN_PROFILE_DIR)
   assert.equal(normalizeLoginProfileDir(` "${profileDir}" `), profileDir)
 
   assert.equal(validateSettingsPatch({ loginProfileDir: profileDir }).loginProfileDir, profileDir)
@@ -134,6 +144,15 @@ test('persistent login profile directory is optional and follows directory safet
   assert.equal(validateSettingsPatch({ loginProfileDir: '' }).loginProfileDir, null)
   assert.equal(validateSettingsPatch({ loginProfileDir: '   ' }).loginProfileDir, null)
   assert.equal(validateSettingsPatch({ loginProfileDir: `"${profileDir}"` }).loginProfileDir, profileDir)
+  // Clearing the patch value falls back to the default persistent directory once normalized.
+  assert.equal(
+    normalizeSettings({ ...DEFAULT_SETTINGS, ...validateSettingsPatch({ loginProfileDir: '' }) }).loginProfileDir,
+    DEFAULT_LOGIN_PROFILE_DIR,
+  )
+  assert.equal(
+    normalizeSettings({ ...DEFAULT_SETTINGS, ...validateSettingsPatch({ loginProfileDir: null }) }).loginProfileDir,
+    DEFAULT_LOGIN_PROFILE_DIR,
+  )
 
   assert.throws(() => validateSettingsPatch({ loginProfileDir: 'relative/profile' }), /绝对路径/u)
   assert.throws(() => validateSettingsPatch({ loginProfileDir: parse(homedir()).root }), /磁盘根目录/u)
@@ -151,4 +170,37 @@ test('persistent login profile directory is optional and follows directory safet
   const filePath = join(base, 'not-a-directory')
   await writeFile(filePath, 'x', 'utf8')
   assert.throws(() => validateSettingsPatch({ loginProfileDir: filePath }), /指向了一个文件/u)
+})
+
+test('default login profile directory follows the user application data folder on every platform', () => {
+  assert.equal(
+    defaultLoginProfileDir('win32', { LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local' }, 'C:\\Users\\demo'),
+    win32.join('C:\\Users\\demo\\AppData\\Local', 'dsh-video-mode', 'login-profile'),
+  )
+  assert.equal(
+    defaultLoginProfileDir('win32', { LOCALAPPDATA: '', APPDATA: 'C:\\Users\\demo\\AppData\\Roaming' }, 'C:\\Users\\demo'),
+    win32.join('C:\\Users\\demo\\AppData\\Roaming', 'dsh-video-mode', 'login-profile'),
+  )
+  assert.equal(
+    defaultLoginProfileDir('win32', {}, 'C:\\Users\\demo'),
+    win32.join('C:\\Users\\demo', 'AppData', 'Local', 'dsh-video-mode', 'login-profile'),
+  )
+  assert.equal(
+    defaultLoginProfileDir('darwin', {}, '/Users/demo'),
+    posix.join('/Users/demo', 'Library', 'Application Support', 'dsh-video-mode', 'login-profile'),
+  )
+  assert.equal(
+    defaultLoginProfileDir('linux', { XDG_CONFIG_HOME: '/home/demo/.xdg' }, '/home/demo'),
+    posix.join('/home/demo/.xdg', 'dsh-video-mode', 'login-profile'),
+  )
+  assert.equal(
+    defaultLoginProfileDir('linux', { XDG_CONFIG_HOME: 'relative/xdg' }, '/home/demo'),
+    posix.join('/home/demo', '.config', 'dsh-video-mode', 'login-profile'),
+  )
+  assert.equal(
+    defaultLoginProfileDir('linux', {}, '/home/demo'),
+    posix.join('/home/demo', '.config', 'dsh-video-mode', 'login-profile'),
+  )
+  // The platform path chosen for the current process matches the exported default.
+  assert.equal(defaultLoginProfileDir(), DEFAULT_LOGIN_PROFILE_DIR)
 })

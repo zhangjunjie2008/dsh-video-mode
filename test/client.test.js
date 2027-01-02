@@ -36,6 +36,37 @@ test('the composer parse level offers auto, standard, dense and efficient', () =
   assert.equal(plugin.__test.uiLocales.en.parseLevelEfficient, 'Efficient')
 })
 
+test('the login window settings have paired zh/en copy and close-the-window sign-in hints', () => {
+  const { zh, en } = plugin.__test.uiLocales
+  for (const key of [
+    'loginWindowTitle', 'loginWindowDesc', 'loginBrowser', 'loginBrowserDesc',
+    'loginBrowserEdge', 'loginBrowserChrome', 'loginProfileDir', 'loginProfileDirPlaceholder',
+    'loginProfileDirHint', 'loginProfileDirSave', 'loginProfileDirSaved', 'loginProfileDirSame',
+  ]) {
+    assert.equal(typeof zh[key], 'string', `zh.${key}`)
+    assert.ok(zh[key].length > 0, `zh.${key} is not empty`)
+    assert.equal(typeof en[key], 'string', `en.${key}`)
+    assert.ok(en[key].length > 0, `en.${key} is not empty`)
+  }
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
+  assert.equal(zh.loginBrowser, '登录窗口浏览器')
+  assert.equal(en.loginBrowser, 'Login window browser')
+  assert.equal(zh.loginProfileDir, '登录 profile 目录')
+  assert.equal(en.loginProfileDir, 'Login profile directory')
+  assert.ok(zh.loginProfileDirHint.includes('留空 = 使用默认持久目录'))
+  assert.ok(en.loginProfileDirHint.toLowerCase().includes('leave empty'))
+  for (const key of ['xLoginHint', 'igLoginHint']) {
+    assert.ok(zh[key].includes('会打开一个独立的浏览器窗口'))
+    assert.ok(zh[key].includes('登录完成后关闭这个窗口'))
+    assert.ok(zh[key].includes('显示 Cookie 明文'))
+    assert.ok(en[key].includes('close the window'))
+    assert.ok(en[key].toLowerCase().includes('never shown'))
+    assert.ok(!/[\u4e00-\u9fff]/u.test(en[key]), `${key} en has no Chinese text`)
+  }
+  assert.equal(zh.loginBrowserEdge, 'Microsoft Edge')
+  assert.equal(zh.loginBrowserChrome, 'Google Chrome')
+})
+
 class FakeElement {}
 globalThis.Element = FakeElement
 

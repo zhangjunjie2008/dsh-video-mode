@@ -1080,10 +1080,22 @@ window.__ModuleLoader__.load({
       socialLoginCancelled: '已取消登录',
       socialLoggedOut: '已退出登录',
       socialVerified: '登录态可用',
-      xLoginWaiting: '登录窗口已打开，请在窗口中登录 X（需要代理）…',
-      igLoginWaiting: '登录窗口已打开，请在窗口中登录 Instagram（需要代理）…',
-      xLoginHint: '会打开一个独立的浏览器窗口并显示 X 自己的登录页。登录完成后自动保存登录态并关闭临时窗口；若出现验证码或二次验证，请按提示完成。不会绕过验证码，也不会在这里显示 Cookie 明文。',
-      igLoginHint: '会打开一个独立的浏览器窗口并显示 Instagram 自己的登录页。登录完成后自动保存登录态并关闭临时窗口；若出现验证码或二次验证，请按提示完成。不会绕过验证码，也不会在这里显示 Cookie 明文。',
+      xLoginWaiting: '登录窗口已打开，请在窗口中登录 X（需要代理）；登录完成后关闭该窗口，插件会自动读取并保存登录态…',
+      igLoginWaiting: '登录窗口已打开，请在窗口中登录 Instagram（需要代理）；登录完成后关闭该窗口，插件会自动读取并保存登录态…',
+      xLoginHint: '会打开一个独立的浏览器窗口（不开放调试端口）并显示 X 自己的登录页。请在该窗口里完成登录，登录完成后关闭这个窗口，插件会自动读取登录态并保存。若出现验证码或二次验证，请按提示完成；不会绕过验证码，也不会在这里显示 Cookie 明文。',
+      igLoginHint: '会打开一个独立的浏览器窗口（不开放调试端口）并显示 Instagram 自己的登录页。请在该窗口里完成登录，登录完成后关闭这个窗口，插件会自动读取登录态并保存。若出现验证码或二次验证，请按提示完成；不会绕过验证码，也不会在这里显示 Cookie 明文。',
+      loginWindowTitle: '登录窗口与 profile',
+      loginWindowDesc: 'X / Instagram 登录使用独立浏览器窗口；每个平台的登录 profile 会一直保留，以便平台记住这台设备。',
+      loginBrowser: '登录窗口浏览器',
+      loginBrowserDesc: '打开登录窗口时优先使用的浏览器；需要本机已安装 Microsoft Edge 或 Google Chrome。',
+      loginBrowserEdge: 'Microsoft Edge',
+      loginBrowserChrome: 'Google Chrome',
+      loginProfileDir: '登录 profile 目录',
+      loginProfileDirPlaceholder: '留空使用默认持久目录',
+      loginProfileDirHint: '留空 = 使用默认持久目录；每个平台的登录 profile 会一直保留，以便 X / Instagram 记住这台设备。自定义目录需为绝对路径，不能是磁盘根目录、主目录或系统目录。',
+      loginProfileDirSave: '保存 profile 目录',
+      loginProfileDirSaved: '登录 profile 目录已更新',
+      loginProfileDirSame: '已经是当前的登录 profile 目录',
       qrLogin: '扫码登录',
       qrRelogin: '重新扫码',
       testConnection: '测试连接',
@@ -1358,10 +1370,22 @@ window.__ModuleLoader__.load({
       socialLoginCancelled: 'Sign-in cancelled',
       socialLoggedOut: 'Signed out',
       socialVerified: 'Login is usable',
-      xLoginWaiting: 'The login window is open. Sign in to X there (proxy required)…',
-      igLoginWaiting: 'The login window is open. Sign in to Instagram there (proxy required)…',
-      xLoginHint: 'A separate browser window opens with X’s own login page. After sign-in, the login is saved automatically and the temporary window closes. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
-      igLoginHint: 'A separate browser window opens with Instagram’s own login page. After sign-in, the login is saved automatically and the temporary window closes. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
+      xLoginWaiting: 'The login window is open. Sign in to X there (proxy required), then close the window when finished and the plugin reads and saves the login automatically…',
+      igLoginWaiting: 'The login window is open. Sign in to Instagram there (proxy required), then close the window when finished and the plugin reads and saves the login automatically…',
+      xLoginHint: 'A separate browser window (with no debugging port) opens with X’s own login page. Sign in there, then close the window when you are done and the plugin reads and saves the login automatically. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
+      igLoginHint: 'A separate browser window (with no debugging port) opens with Instagram’s own login page. Sign in there, then close the window when you are done and the plugin reads and saves the login automatically. If a captcha or extra verification appears, follow its instructions. Captchas are not bypassed and the Cookie is never shown here in plain text.',
+      loginWindowTitle: 'Login window and profile',
+      loginWindowDesc: 'X / Instagram sign-in opens a separate browser window; each platform keeps its login profile so the site remembers this device.',
+      loginBrowser: 'Login window browser',
+      loginBrowserDesc: 'Browser preferred when opening the login window; Microsoft Edge or Google Chrome must be installed locally.',
+      loginBrowserEdge: 'Microsoft Edge',
+      loginBrowserChrome: 'Google Chrome',
+      loginProfileDir: 'Login profile directory',
+      loginProfileDirPlaceholder: 'Leave empty for the default persistent directory',
+      loginProfileDirHint: 'Leave empty to use the default persistent directory; each platform keeps its login profile so X / Instagram remembers this device. A custom directory must be an absolute path and cannot be a drive root, your home directory or a system directory.',
+      loginProfileDirSave: 'Save profile directory',
+      loginProfileDirSaved: 'Login profile directory updated',
+      loginProfileDirSame: 'That is already the current login profile directory',
       qrLogin: 'Sign in with QR',
       qrRelogin: 'Scan again',
       testConnection: 'Test connection',
@@ -1657,6 +1681,7 @@ window.__ModuleLoader__.load({
       const [exportResult, setExportResult] = useState('')
       const [libraryDirDraft, setLibraryDirDraft] = useState('')
       const [downloadDirDraft, setDownloadDirDraft] = useState('')
+      const [loginProfileDirDraft, setLoginProfileDirDraft] = useState('')
       // X / Instagram: active browser-assisted login per platform
       // ({ status: 'waiting' | 'verifying', browser, message }) and what this
       // session learned about the stored login from RPC results.
@@ -1675,6 +1700,7 @@ window.__ModuleLoader__.load({
       })
       const libraryDirDirtyRef = useRef(false)
       const downloadDirDirtyRef = useRef(false)
+      const loginProfileDirDirtyRef = useRef(false)
 
       async function load(showSpinner = true) {
         if (showSpinner && aliveRef.current) setLoading(true)
@@ -1689,6 +1715,9 @@ window.__ModuleLoader__.load({
           }
           if (!downloadDirDirtyRef.current && typeof next.settings?.downloadDir === 'string') {
             setDownloadDirDraft(next.settings.downloadDir)
+          }
+          if (!loginProfileDirDirtyRef.current && typeof next.settings?.loginProfileDir === 'string') {
+            setLoginProfileDirDraft(next.settings.loginProfileDir)
           }
         } catch (problem) {
           if (aliveRef.current) setError(`${t('loadFailed')}：${safeErrorText(problem)}`)
@@ -2438,6 +2467,37 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function changeLoginProfileDirectory() {
+        if (busy !== '') return
+        const target = loginProfileDirDraft.trim()
+        const current = typeof snapshot?.settings?.loginProfileDir === 'string' ? snapshot.settings.loginProfileDir : ''
+        if (target === current) {
+          setWarning(t('loginProfileDirSame'))
+          return
+        }
+        setError('')
+        setWarning('')
+        setExportResult('')
+        setBusy('login-profile-save')
+        try {
+          // An empty value tells the Host to fall back to the default persistent profile directory.
+          const settings = await api.updateSettings({ loginProfileDir: target })
+          if (!aliveRef.current) return
+          if (settings === null || typeof settings !== 'object' || typeof settings.loginProfileDir !== 'string') {
+            throw new Error('empty settings')
+          }
+          loginProfileDirDirtyRef.current = false
+          setLoginProfileDirDraft(settings.loginProfileDir)
+          setSnapshot((previous) => previous === null ? previous : { ...previous, settings })
+          flash(t('loginProfileDirSaved'))
+          await load(false)
+        } catch (problem) {
+          if (aliveRef.current) setError(`${t('actionFailed')}：${safeErrorText(problem)}`)
+        } finally {
+          if (aliveRef.current) setBusy('')
+        }
+      }
+
       async function runDesktopTest() {
         if (busy !== '') return
         setDesktopResult(null)
@@ -2730,6 +2790,52 @@ window.__ModuleLoader__.load({
 
       function renderInstagramCard() {
         return renderSocialLoginCard(SOCIAL_LOGIN_PLATFORMS[1])
+      }
+
+      function renderLoginWindowSettings() {
+        const settings = snapshot.settings
+        const browser = settings.loginBrowser === 'chrome' ? 'chrome' : 'edge'
+        const current = typeof settings.loginProfileDir === 'string' ? settings.loginProfileDir : ''
+        const controlsDisabled = busy !== '' || saving || picking !== '' || dirBrowser !== ''
+        return h('div', { className: 'dsh-vm-card dsh-vm-card-pad' },
+          h('div', { className: 'dsh-vm-block dsh-vm-block-first' },
+            h('div', { className: 'dsh-vm-label' }, t('loginWindowTitle')),
+            h('p', { className: 'dsh-vm-desc' }, t('loginWindowDesc'))),
+          h(SettingsInfoRow, { label: t('loginBrowser'), description: t('loginBrowserDesc') },
+            h(SettingsSelect, {
+              value: browser,
+              label: t('loginBrowser'),
+              disabled: saving || busy !== '',
+              options: [
+                { value: 'edge', label: t('loginBrowserEdge') },
+                { value: 'chrome', label: t('loginBrowserChrome') },
+              ],
+              onChange: (value) => void savePatch({ loginBrowser: value }),
+            })),
+          h('div', { className: 'dsh-vm-block' },
+            h('label', { className: 'dsh-vm-label', htmlFor: 'dsh-vm-login-profile-dir' }, t('loginProfileDir')),
+            h('div', { className: 'dsh-vm-path-row' },
+              h('input', {
+                id: 'dsh-vm-login-profile-dir',
+                type: 'text',
+                className: 'dsh-vm-input',
+                spellCheck: false,
+                placeholder: t('loginProfileDirPlaceholder'),
+                value: loginProfileDirDraft,
+                disabled: controlsDisabled,
+                onChange: (event) => {
+                  loginProfileDirDirtyRef.current = true
+                  setLoginProfileDirDraft(event.target.value)
+                },
+              })),
+            h('p', { className: 'dsh-vm-hint' }, t('loginProfileDirHint')),
+            h('div', { className: 'dsh-vm-account-actions' },
+              h(SettingsButton, {
+                variant: 'primary',
+                busy: busy === 'login-profile-save',
+                disabled: controlsDisabled || loginProfileDirDraft.trim() === current,
+                onClick: () => void changeLoginProfileDirectory(),
+              }, t('loginProfileDirSave')))))
       }
 
       function renderViewing() {
@@ -3209,7 +3315,8 @@ window.__ModuleLoader__.load({
             renderBilibiliCard(),
             renderDouyinCard(),
             renderXCard(),
-            renderInstagramCard())),
+            renderInstagramCard()),
+          renderLoginWindowSettings()),
         h('section', { className: 'dsh-vm-section' },
           h(SettingsSectionHead, { title: t('viewingTitle'), description: t('viewingDesc') }),
           renderViewing()),
