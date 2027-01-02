@@ -1171,6 +1171,25 @@ export function describeVideoUrl(raw) {
     if (id === undefined) return undefined
     return { platform: 'vimeo', id }
   }
+  // X (Twitter): a status URL is a video / image post. The t.co and
+  // pic.twitter.com shorteners are recognised best-effort; the backend
+  // resolves their final target with a crawler UA before downloading.
+  if (host === 't.co' || host === 'pic.twitter.com') {
+    const code = path.split('/').filter(Boolean)[0]
+    return code === undefined ? undefined : { platform: 'x', id: code, kind: 'short' }
+  }
+  if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
+    const match = path.match(/^\/([^/]+)\/status\/(\d+)(?:\/|$)/u)
+    if (match === null) return undefined
+    return { platform: 'x', id: match[2] }
+  }
+  // Instagram: /p/, /reel/, /reels/ and /tv/ are post URLs (video or image).
+  // Profiles and other pages stay plain text.
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+    const match = path.match(/^\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/u)
+    if (match === null) return undefined
+    return { platform: 'instagram', id: match[1] }
+  }
   if (DIRECT_VIDEO_FILE.test(path)) {
     const filename = path.split('/').filter(Boolean).at(-1) ?? '视频'
     let decoded = filename

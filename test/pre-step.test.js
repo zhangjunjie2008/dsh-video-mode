@@ -11,6 +11,11 @@ import {
 const BV_URL = 'https://www.bilibili.com/video/BV1xx411c7mD'
 const BV_URL_2 = 'https://www.bilibili.com/video/BV2222222222'
 const YT_URL = 'https://www.youtube.com/watch?v=abc123xyz'
+const X_STATUS_URL = 'https://x.com/someuser/status/1812345678901234567'
+const X_TCO_URL = 'https://t.co/AbCdEf12'
+const X_PIC_URL = 'https://pic.twitter.com/AbCdEf12'
+const IG_POST_URL = 'https://www.instagram.com/p/ABC123xyz/'
+const IG_REEL_URL = 'https://www.instagram.com/reel/ABC123xyz/'
 
 function userMessage(text) {
   return { source: { kind: 'user' }, content: [{ type: 'text', text }] }
@@ -112,6 +117,19 @@ test('describeVideoUrl classifies video links and rejects non-video URLs', () =>
   assert.equal(describeVideoUrl('not a url'), undefined)
 })
 
+test('describeVideoUrl classifies X/Twitter and Instagram links', () => {
+  assert.deepEqual(describeVideoUrl(X_STATUS_URL), { platform: 'x', id: '1812345678901234567' })
+  assert.deepEqual(describeVideoUrl('https://twitter.com/someuser/status/1812345678901234567'), { platform: 'x', id: '1812345678901234567' })
+  assert.deepEqual(describeVideoUrl(X_TCO_URL), { platform: 'x', id: 'AbCdEf12', kind: 'short' })
+  assert.deepEqual(describeVideoUrl(X_PIC_URL), { platform: 'x', id: 'AbCdEf12', kind: 'short' })
+  assert.deepEqual(describeVideoUrl(IG_POST_URL), { platform: 'instagram', id: 'ABC123xyz' })
+  assert.deepEqual(describeVideoUrl(IG_REEL_URL), { platform: 'instagram', id: 'ABC123xyz' })
+  // Non-post pages stay plain text.
+  assert.equal(describeVideoUrl('https://x.com/someuser'), undefined)
+  assert.equal(describeVideoUrl('https://www.instagram.com/someuser/'), undefined)
+  assert.equal(describeVideoUrl('https://instagram.com/explore/tags/video/'), undefined)
+})
+
 test('extractVideoUrls finds video URLs in plain text and structured reference blocks', () => {
   assert.deepEqual(
     extractVideoUrls([{ type: 'text', text: `帮我下载 ${BV_URL} 谢谢` }]),
@@ -168,6 +186,38 @@ test('runDownloadPreStep passes through negation and question requests unchanged
     assert.equal(spy.calls.length, 0)
     assert.equal(result, decision, 'decision must be returned unchanged')
     assert.ok(result.messages[0].content[0].text.includes(BV_URL))
+  }
+})
+
+test('runDownloadPreStep strips and downloads X and Instagram links on download intent', async () => {
+  const urls = [X_STATUS_URL, X_TCO_URL, X_PIC_URL, IG_POST_URL, IG_REEL_URL]
+  const spy = makeDownloadSpy()
+  const decision = enterDecision([userMessage(`下载 ${urls.join(' ')}`)])
+  const result = await runDownloadPreStep(decision, depsFor(spy))
+
+  assert.equal(spy.calls.length, urls.length)
+  assert.deepEqual(spy.calls.map((call) => call.url), urls)
+
+  const text = result.messages[0].content[0].text
+  for (const url of urls) {
+    assert.ok(!text.includes(url), `URL must be stripped from the model message: ${url}`)
+  }
+  assert.match(text, /已按用户要求直接下载视频/u)
+})
+
+test('runDownloadPreStep passes through X/Instagram links with parse intent unchanged', async () => {
+  const cases = [
+    [`解析 ${X_STATUS_URL}`, X_STATUS_URL],
+    [`帮我解析 ${IG_POST_URL}`, IG_POST_URL],
+    [`这个 ${IG_REEL_URL} 讲了什么`, IG_REEL_URL],
+  ]
+  for (const [text, url] of cases) {
+    const spy = makeDownloadSpy()
+    const decision = enterDecision([userMessage(text)])
+    const result = await runDownloadPreStep(decision, depsFor(spy))
+    assert.equal(spy.calls.length, 0)
+    assert.equal(result, decision, 'decision must be returned unchanged')
+    assert.ok(result.messages[0].content[0].text.includes(url), 'parse request must keep its URL')
   }
 })
 
